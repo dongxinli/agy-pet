@@ -1,0 +1,16 @@
+{
+  "id": "my-webm-pet",
+  "name": "我的透明 WebM 桌宠",
+  "author": "custom",
+  "facing": "right",
+  "states": {
+    "idle": [{ "file": "idle.webm", "weight": 3 }],
+    "walk": [{ "file": "walk.webm", "weight": 1, "loop": true }],
+    "sleep": [{ "file": "sleep.webm", "weight": 1 }],
+    "thinking": [{ "file": "thinking.webm", "weight": 1, "loop": true }],
+    "working": [{ "file": "working.webm", "weight": 1, "loop": true }],
+    "done": [{ "file": "done.webm", "weight": 1 }],
+    "error": [{ "file": "error.webm", "weight": 1 }],
+    "drag": [{ "file": "drag.webm", "weight": 1, "loop": true }]
+  }
+}

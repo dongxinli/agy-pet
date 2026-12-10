@@ -1,0 +1,27 @@
+{
+  "name": "agy-pet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Native Google Antigravity desktop pet plugin with 41-layer occlusion-free live rig, 8-angle 360-degree spin turnaround, coupled spring physics, sidebar control panel, and concise multi-project task reporting.",
+  "license": "MIT",
+  "main": "app/main/main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dongxinli/agy-pet.git"
+  },
+  "homepage": "https://github.com/dongxinli/agy-pet#readme",
+  "bugs": {
+    "url": "https://github.com/dongxinli/agy-pet/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs",
+    "pack:release": "node scripts/package-release.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0"
+  }
+}

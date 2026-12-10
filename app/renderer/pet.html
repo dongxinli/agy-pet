@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agy Pet</title>
+  <link rel="stylesheet" href="./pet.css" />
+</head>
+<body>
+  <div id="stage" class="stage">
+    <div id="bubble" class="bubble hidden" title="点击打开项目看板">
+      <span id="bubble-icon" class="bubble-icon">✦</span>
+      <span id="bubble-text" class="bubble-text"></span>
+    </div>
+
+    <div id="pet-hitbox" class="pet-hitbox" title="随意拖放半空悬浮 · 鼠标轻扫拨动头发与裙摆 · 快甩抛飞 · 双击看板 · 右键菜单">
+      <div class="hover-aura" id="hover-aura"></div>
+      <div id="motion-rig" class="motion-rig">
+        <canvas id="rig-canvas" class="rig-canvas"></canvas>
+        <div id="media-stage" class="media-stage hidden"></div>
+      </div>
+      <canvas id="fx-canvas" class="fx-canvas"></canvas>
+    </div>
+
+    <button id="status-pill" class="status-pill hidden" type="button" title="点击展开项目看板">
+      <span id="pill-dot" class="pill-dot"></span>
+      <span id="pill-text" class="pill-text"></span>
+    </button>
+  </div>
+
+  <script src="../shared/dsh-physics.js"></script>
+  <script src="./sound.js"></script>
+  <script src="./media-player.js"></script>
+  <script src="./rig-v7-renderer.js"></script>
+  <script src="./live-rig-engine.js"></script>
+  <script src="./pet.js"></script>
+</body>
+</html>

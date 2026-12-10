@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agy 桌宠</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <div class="avatar-box">
+        <img id="avatar" class="avatar hidden" alt="Agy 桌宠头像" />
+        <span id="avatar-fallback" class="avatar-fallback" aria-hidden="true">✦</span>
+      </div>
+      <div class="hero-info">
+        <div class="title-row">
+          <h1>Agy 桌面宠物</h1>
+          <span id="state-pill" class="pill off">检测中</span>
+        </div>
+        <p id="status-text" class="status-text">正在读取桌宠状态…</p>
+      </div>
+    </section>
+
+    <section class="card primary-card">
+      <button id="btn-open" class="btn-primary" type="button">✦ 打开桌宠</button>
+      <div class="btn-row two">
+        <button id="btn-hide" class="btn-secondary" type="button">暂时隐藏</button>
+        <button id="btn-quit" class="btn-danger" type="button">暂停退出</button>
+      </div>
+      <p id="toast" class="toast" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <h2>常用操作</h2>
+      <div class="btn-row two">
+        <button id="btn-panel" class="btn-secondary" type="button">悬浮项目看板</button>
+        <button id="btn-reset" class="btn-secondary" type="button">归位右下角</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>任务监控</h2>
+      <div class="stats">
+        <div class="stat">
+          <strong id="cnt-running">0</strong>
+          <span>进行中</span>
+        </div>
+        <div class="stat done">
+          <strong id="cnt-done">0</strong>
+          <span>未读完成</span>
+        </div>
+        <div class="stat err">
+          <strong id="cnt-error">0</strong>
+          <span>未读报错</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>点播姿态</h2>
+      <div class="chip-grid">
+        <button class="chip" data-pose="idle" type="button">乖巧待机</button>
+        <button class="chip" data-pose="spin" type="button">转圈圈</button>
+        <button class="chip" data-pose="thinking" type="button">摸下巴思考</button>
+        <button class="chip" data-pose="done" type="button">举手欢呼</button>
+        <button class="chip" data-pose="sleep" type="button">吹泡打盹</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>外观与物理</h2>
+      <div class="field-label">宠物尺寸</div>
+      <div class="scale-row" id="scale-row">
+        <button class="scale-btn" data-scale="0.75" type="button">75%</button>
+        <button class="scale-btn" data-scale="0.9" type="button">90%</button>
+        <button class="scale-btn" data-scale="1" type="button">100%</button>
+        <button class="scale-btn" data-scale="1.2" type="button">120%</button>
+        <button class="scale-btn" data-scale="1.4" type="button">140%</button>
+      </div>
+      <button id="btn-zero-g" class="toggle-row" type="button" aria-pressed="false">
+        <span>太空零重力抛飞</span>
+        <span id="zero-g-label" class="toggle-tag">关闭</span>
+      </button>
+    </section>
+
+    <footer class="foot">
+      <span id="meta-line">v1.0.0 · 透明桌面伴侣</span>
+      <button id="btn-refresh" class="link-btn" type="button">刷新状态</button>
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

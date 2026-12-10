@@ -1,0 +1,1577 @@
+{
+  "version": 7,
+  "canvasSize": 1024,
+  "states": {
+    "idle": {
+      "root": [
+        512,
+        991
+      ],
+      "pelvis": [
+        512,
+        686
+      ],
+      "torso": [
+        512,
+        682
+      ],
+      "skirt": [
+        512,
+        682
+      ],
+      "head": [
+        512,
+        560
+      ],
+      "ear_L": [
+        346,
+        224
+      ],
+      "ear_R": [
+        678,
+        224
+      ],
+      "ahoge": [
+        504,
+        140
+      ],
+      "front_bangs": [
+        512,
+        138
+      ],
+      "side_lock_L": [
+        336,
+        316
+      ],
+      "side_lock_R": [
+        688,
+        316
+      ],
+      "hairclip": [
+        678,
+        304
+      ],
+      "arm_L": [
+        424,
+        608
+      ],
+      "elbow_L": [
+        384,
+        668
+      ],
+      "hand_L": [
+        322,
+        744
+      ],
+      "arm_R": [
+        600,
+        608
+      ],
+      "elbow_R": [
+        640,
+        668
+      ],
+      "hand_R": [
+        702,
+        744
+      ],
+      "foot_L": [
+        464,
+        986
+      ],
+      "foot_R": [
+        560,
+        986
+      ],
+      "hairAnchor": [
+        512,
+        340
+      ],
+      "eyes": {
+        "L": {
+          "center": [
+            426.0,
+            450.0
+          ],
+          "openX0": 380.0,
+          "openX1": 468.0,
+          "lidTopY": 419.0,
+          "lidBotY": 485.0,
+          "closeY": 466.5,
+          "side": -1,
+          "maxShiftX": 8.2,
+          "maxShiftY": 4.8,
+          "lashColor": [
+            78,
+            42,
+            63
+          ]
+        },
+        "R": {
+          "center": [
+            597.0,
+            449.0
+          ],
+          "openX0": 554.8,
+          "openX1": 643.0,
+          "lidTopY": 418.0,
+          "lidBotY": 484.4,
+          "closeY": 465.8,
+          "side": 1,
+          "maxShiftX": 8.2,
+          "maxShiftY": 4.8,
+          "lashColor": [
+            82,
+            42,
+            57
+          ]
+        }
+      },
+      "hasEyes": true,
+      "bonesViz": [
+        [
+          "root",
+          [
+            512,
+            991
+          ],
+          [
+            512,
+            686
+          ],
+          "#5B4B8A"
+        ],
+        [
+          "torso",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            560
+          ],
+          "#4F7BFF"
+        ],
+        [
+          "head",
+          [
+            512,
+            560
+          ],
+          [
+            512,
+            330
+          ],
+          "#9B5CFF"
+        ],
+        [
+          "skirt",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            926
+          ],
+          "#D966B8"
+        ],
+        [
+          "arm_L",
+          [
+            424,
+            608
+          ],
+          [
+            384,
+            668
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "fore_L",
+          [
+            384,
+            668
+          ],
+          [
+            322,
+            744
+          ],
+          "#FFB02E"
+        ],
+        [
+          "arm_R",
+          [
+            600,
+            608
+          ],
+          [
+            640,
+            668
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "fore_R",
+          [
+            640,
+            668
+          ],
+          [
+            702,
+            744
+          ],
+          "#FFB02E"
+        ],
+        [
+          "ear_L",
+          [
+            346,
+            224
+          ],
+          [
+            286,
+            102
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ear_R",
+          [
+            678,
+            224
+          ],
+          [
+            738,
+            102
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ahoge",
+          [
+            504,
+            140
+          ],
+          [
+            552,
+            72
+          ],
+          "#F5B82E"
+        ],
+        [
+          "bangs",
+          [
+            512,
+            138
+          ],
+          [
+            512,
+            412
+          ],
+          "#1F9DFF"
+        ],
+        [
+          "side_L",
+          [
+            336,
+            316
+          ],
+          [
+            346,
+            610
+          ],
+          "#7F8CFF"
+        ],
+        [
+          "side_R",
+          [
+            688,
+            316
+          ],
+          [
+            678,
+            610
+          ],
+          "#7F8CFF"
+        ]
+      ],
+      "parts": {
+        "hair_back": {
+          "x": 168,
+          "y": 222,
+          "w": 688,
+          "h": 673,
+          "file": "layers/hair_back_089de11dea26.png"
+        },
+        "foot_L": {
+          "x": 421,
+          "y": 800,
+          "w": 86,
+          "h": 193,
+          "file": "layers/foot_L_2545fc93c006.png"
+        },
+        "foot_R": {
+          "x": 517,
+          "y": 800,
+          "w": 86,
+          "h": 193,
+          "file": "layers/foot_R_601b40af3a31.png"
+        },
+        "arm_L": {
+          "x": 297,
+          "y": 574,
+          "w": 151,
+          "h": 191,
+          "file": "layers/arm_L_14eeeffd4c55.png"
+        },
+        "arm_R": {
+          "x": 576,
+          "y": 574,
+          "w": 151,
+          "h": 191,
+          "file": "layers/arm_R_34bdfa541f40.png"
+        },
+        "skirt": {
+          "x": 298,
+          "y": 656,
+          "w": 427,
+          "h": 289,
+          "file": "layers/skirt_d61954fd3437.png"
+        },
+        "torso": {
+          "x": 415,
+          "y": 546,
+          "w": 193,
+          "h": 137,
+          "file": "layers/torso_53b08d7ba111.png"
+        },
+        "ear_L": {
+          "x": 264,
+          "y": 89,
+          "w": 171,
+          "h": 240,
+          "file": "layers/ear_L_8056d41d17ca.png"
+        },
+        "ear_R": {
+          "x": 589,
+          "y": 89,
+          "w": 171,
+          "h": 240,
+          "file": "layers/ear_R_f531e690c137.png"
+        },
+        "face_base": {
+          "x": 286,
+          "y": 122,
+          "w": 452,
+          "h": 445,
+          "file": "layers/face_base_6e6c4ee30766.png"
+        },
+        "expr_overlay": {
+          "x": 383,
+          "y": 352,
+          "w": 261,
+          "h": 168,
+          "file": "layers/expr_overlay_159c8a9e86d7.png"
+        },
+        "eye_iris_L": {
+          "x": 392,
+          "y": 404,
+          "w": 69,
+          "h": 84,
+          "file": "layers/eye_iris_L_306f13351e2e.png"
+        },
+        "eye_sclera_L": {
+          "x": 374,
+          "y": 411,
+          "w": 101,
+          "h": 81,
+          "file": "layers/eye_sclera_L_d56cb91211ce.png"
+        },
+        "eye_lash_open_L": {
+          "x": 354,
+          "y": 390,
+          "w": 128,
+          "h": 104,
+          "file": "layers/eye_lash_open_L_d54360ebeb45.png"
+        },
+        "eye_iris_R": {
+          "x": 563,
+          "y": 401,
+          "w": 69,
+          "h": 87,
+          "file": "layers/eye_iris_R_f856bd677e29.png"
+        },
+        "eye_sclera_R": {
+          "x": 549,
+          "y": 409,
+          "w": 102,
+          "h": 83,
+          "file": "layers/eye_sclera_R_344a71c47140.png"
+        },
+        "eye_lash_open_R": {
+          "x": 542,
+          "y": 389,
+          "w": 128,
+          "h": 106,
+          "file": "layers/eye_lash_open_R_1ded6e7cedb3.png"
+        },
+        "side_lock_L": {
+          "x": 252,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_L_16dbaaa9604f.png"
+        },
+        "side_lock_R": {
+          "x": 617,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_R_658a328c7357.png"
+        },
+        "front_bangs": {
+          "x": 249,
+          "y": 121,
+          "w": 528,
+          "h": 413,
+          "file": "layers/front_bangs_b81344ebdc34.png"
+        },
+        "hairclip": {
+          "x": 635,
+          "y": 255,
+          "w": 91,
+          "h": 99,
+          "file": "layers/hairclip_9dfdfbad8349.png"
+        },
+        "ahoge": {
+          "x": 466,
+          "y": 42,
+          "w": 115,
+          "h": 121,
+          "file": "layers/ahoge_b09f02dbf764.png"
+        }
+      }
+    },
+    "happy": {
+      "root": [
+        512,
+        991
+      ],
+      "pelvis": [
+        512,
+        686
+      ],
+      "torso": [
+        512,
+        682
+      ],
+      "skirt": [
+        512,
+        682
+      ],
+      "head": [
+        512,
+        560
+      ],
+      "ear_L": [
+        346,
+        224
+      ],
+      "ear_R": [
+        678,
+        224
+      ],
+      "ahoge": [
+        504,
+        140
+      ],
+      "front_bangs": [
+        512,
+        138
+      ],
+      "side_lock_L": [
+        336,
+        316
+      ],
+      "side_lock_R": [
+        688,
+        316
+      ],
+      "hairclip": [
+        678,
+        304
+      ],
+      "arm_L": [
+        420,
+        602
+      ],
+      "elbow_L": [
+        364,
+        594
+      ],
+      "hand_L": [
+        278,
+        524
+      ],
+      "arm_R": [
+        604,
+        602
+      ],
+      "elbow_R": [
+        660,
+        594
+      ],
+      "hand_R": [
+        746,
+        524
+      ],
+      "foot_L": [
+        434,
+        986
+      ],
+      "foot_R": [
+        590,
+        986
+      ],
+      "hairAnchor": [
+        512,
+        340
+      ],
+      "hasEyes": false,
+      "bonesViz": [
+        [
+          "root",
+          [
+            512,
+            991
+          ],
+          [
+            512,
+            686
+          ],
+          "#5B4B8A"
+        ],
+        [
+          "torso",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            560
+          ],
+          "#4F7BFF"
+        ],
+        [
+          "head",
+          [
+            512,
+            560
+          ],
+          [
+            512,
+            330
+          ],
+          "#9B5CFF"
+        ],
+        [
+          "skirt",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            926
+          ],
+          "#D966B8"
+        ],
+        [
+          "arm_L",
+          [
+            420,
+            602
+          ],
+          [
+            364,
+            594
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "fore_L",
+          [
+            364,
+            594
+          ],
+          [
+            278,
+            524
+          ],
+          "#FFB02E"
+        ],
+        [
+          "arm_R",
+          [
+            604,
+            602
+          ],
+          [
+            660,
+            594
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "fore_R",
+          [
+            660,
+            594
+          ],
+          [
+            746,
+            524
+          ],
+          "#FFB02E"
+        ],
+        [
+          "ear_L",
+          [
+            346,
+            224
+          ],
+          [
+            286,
+            102
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ear_R",
+          [
+            678,
+            224
+          ],
+          [
+            738,
+            102
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ahoge",
+          [
+            504,
+            140
+          ],
+          [
+            552,
+            72
+          ],
+          "#F5B82E"
+        ],
+        [
+          "bangs",
+          [
+            512,
+            138
+          ],
+          [
+            512,
+            412
+          ],
+          "#1F9DFF"
+        ],
+        [
+          "side_L",
+          [
+            336,
+            316
+          ],
+          [
+            346,
+            610
+          ],
+          "#7F8CFF"
+        ],
+        [
+          "side_R",
+          [
+            688,
+            316
+          ],
+          [
+            678,
+            610
+          ],
+          "#7F8CFF"
+        ]
+      ],
+      "parts": {
+        "hair_back": {
+          "x": 168,
+          "y": 222,
+          "w": 688,
+          "h": 673,
+          "file": "layers/hair_back_089de11dea26.png"
+        },
+        "foot_L": {
+          "x": 394,
+          "y": 812,
+          "w": 97,
+          "h": 185,
+          "file": "layers/foot_L_a0e3c4dd7250.png"
+        },
+        "foot_R": {
+          "x": 533,
+          "y": 812,
+          "w": 97,
+          "h": 185,
+          "file": "layers/foot_R_1df0e9c2c91e.png"
+        },
+        "arm_L": {
+          "x": 247,
+          "y": 480,
+          "w": 214,
+          "h": 167,
+          "file": "layers/arm_L_cd02737770d6.png"
+        },
+        "arm_R": {
+          "x": 563,
+          "y": 480,
+          "w": 214,
+          "h": 167,
+          "file": "layers/arm_R_b81c134b7128.png"
+        },
+        "skirt": {
+          "x": 298,
+          "y": 656,
+          "w": 427,
+          "h": 289,
+          "file": "layers/skirt_d61954fd3437.png"
+        },
+        "torso": {
+          "x": 415,
+          "y": 546,
+          "w": 193,
+          "h": 137,
+          "file": "layers/torso_53b08d7ba111.png"
+        },
+        "ear_L": {
+          "x": 264,
+          "y": 89,
+          "w": 171,
+          "h": 240,
+          "file": "layers/ear_L_8056d41d17ca.png"
+        },
+        "ear_R": {
+          "x": 589,
+          "y": 89,
+          "w": 171,
+          "h": 240,
+          "file": "layers/ear_R_f531e690c137.png"
+        },
+        "face_base": {
+          "x": 286,
+          "y": 122,
+          "w": 452,
+          "h": 445,
+          "file": "layers/face_base_6e6c4ee30766.png"
+        },
+        "expr_overlay": {
+          "x": 358,
+          "y": 346,
+          "w": 307,
+          "h": 196,
+          "file": "layers/expr_overlay_f3eecfe7080f.png"
+        },
+        "side_lock_L": {
+          "x": 252,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_L_16dbaaa9604f.png"
+        },
+        "side_lock_R": {
+          "x": 617,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_R_658a328c7357.png"
+        },
+        "front_bangs": {
+          "x": 249,
+          "y": 121,
+          "w": 528,
+          "h": 413,
+          "file": "layers/front_bangs_b81344ebdc34.png"
+        },
+        "hairclip": {
+          "x": 635,
+          "y": 255,
+          "w": 91,
+          "h": 99,
+          "file": "layers/hairclip_9dfdfbad8349.png"
+        },
+        "ahoge": {
+          "x": 466,
+          "y": 42,
+          "w": 115,
+          "h": 121,
+          "file": "layers/ahoge_b09f02dbf764.png"
+        }
+      }
+    },
+    "thinking": {
+      "root": [
+        512,
+        991
+      ],
+      "pelvis": [
+        512,
+        686
+      ],
+      "torso": [
+        512,
+        682
+      ],
+      "skirt": [
+        512,
+        682
+      ],
+      "head": [
+        512,
+        560
+      ],
+      "ear_L": [
+        354,
+        214
+      ],
+      "ear_R": [
+        678,
+        224
+      ],
+      "ahoge": [
+        504,
+        140
+      ],
+      "front_bangs": [
+        512,
+        138
+      ],
+      "side_lock_L": [
+        336,
+        316
+      ],
+      "side_lock_R": [
+        688,
+        316
+      ],
+      "hairclip": [
+        678,
+        304
+      ],
+      "cradle_arm": [
+        596,
+        616
+      ],
+      "chin_arm": [
+        422,
+        678
+      ],
+      "questionAnchor": [
+        846,
+        184
+      ],
+      "foot_L": [
+        464,
+        986
+      ],
+      "foot_R": [
+        560,
+        986
+      ],
+      "hairAnchor": [
+        512,
+        340
+      ],
+      "eyes": {
+        "L": {
+          "center": [
+            426.0,
+            450.0
+          ],
+          "openX0": 380.0,
+          "openX1": 468.0,
+          "lidTopY": 419.0,
+          "lidBotY": 485.0,
+          "closeY": 466.5,
+          "side": -1,
+          "maxShiftX": 8.2,
+          "maxShiftY": 4.8,
+          "lashColor": [
+            78,
+            42,
+            63
+          ]
+        },
+        "R": {
+          "center": [
+            597.0,
+            449.0
+          ],
+          "openX0": 554.8,
+          "openX1": 643.0,
+          "lidTopY": 418.0,
+          "lidBotY": 484.4,
+          "closeY": 465.8,
+          "side": 1,
+          "maxShiftX": 8.2,
+          "maxShiftY": 4.8,
+          "lashColor": [
+            82,
+            42,
+            57
+          ]
+        }
+      },
+      "hasEyes": true,
+      "bonesViz": [
+        [
+          "root",
+          [
+            512,
+            991
+          ],
+          [
+            512,
+            686
+          ],
+          "#5B4B8A"
+        ],
+        [
+          "torso",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            560
+          ],
+          "#4F7BFF"
+        ],
+        [
+          "head",
+          [
+            512,
+            560
+          ],
+          [
+            512,
+            330
+          ],
+          "#9B5CFF"
+        ],
+        [
+          "skirt",
+          [
+            512,
+            682
+          ],
+          [
+            512,
+            926
+          ],
+          "#D966B8"
+        ],
+        [
+          "cradle_R",
+          [
+            596,
+            616
+          ],
+          [
+            462,
+            694
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "chin_L",
+          [
+            422,
+            678
+          ],
+          [
+            418,
+            536
+          ],
+          "#FFB02E"
+        ],
+        [
+          "ear_L",
+          [
+            354,
+            214
+          ],
+          [
+            228,
+            196
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ear_R",
+          [
+            678,
+            224
+          ],
+          [
+            738,
+            102
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ahoge",
+          [
+            504,
+            140
+          ],
+          [
+            552,
+            72
+          ],
+          "#F5B82E"
+        ],
+        [
+          "bangs",
+          [
+            512,
+            138
+          ],
+          [
+            512,
+            412
+          ],
+          "#1F9DFF"
+        ],
+        [
+          "side_L",
+          [
+            336,
+            316
+          ],
+          [
+            346,
+            610
+          ],
+          "#7F8CFF"
+        ],
+        [
+          "side_R",
+          [
+            688,
+            316
+          ],
+          [
+            678,
+            610
+          ],
+          "#7F8CFF"
+        ]
+      ],
+      "parts": {
+        "hair_back": {
+          "x": 168,
+          "y": 222,
+          "w": 688,
+          "h": 673,
+          "file": "layers/hair_back_089de11dea26.png"
+        },
+        "foot_L": {
+          "x": 421,
+          "y": 800,
+          "w": 86,
+          "h": 193,
+          "file": "layers/foot_L_2545fc93c006.png"
+        },
+        "foot_R": {
+          "x": 517,
+          "y": 800,
+          "w": 86,
+          "h": 193,
+          "file": "layers/foot_R_601b40af3a31.png"
+        },
+        "skirt": {
+          "x": 298,
+          "y": 656,
+          "w": 427,
+          "h": 289,
+          "file": "layers/skirt_d61954fd3437.png"
+        },
+        "torso": {
+          "x": 415,
+          "y": 546,
+          "w": 193,
+          "h": 137,
+          "file": "layers/torso_53b08d7ba111.png"
+        },
+        "cradle_arm": {
+          "x": 432,
+          "y": 564,
+          "w": 197,
+          "h": 173,
+          "file": "layers/cradle_arm_ba29d92ac11b.png"
+        },
+        "chin_arm": {
+          "x": 379,
+          "y": 518,
+          "w": 110,
+          "h": 188,
+          "file": "layers/chin_arm_9f0242f0bd50.png"
+        },
+        "ear_L": {
+          "x": 220,
+          "y": 132,
+          "w": 216,
+          "h": 211,
+          "file": "layers/ear_L_b7855dc99821.png"
+        },
+        "ear_R": {
+          "x": 589,
+          "y": 89,
+          "w": 171,
+          "h": 240,
+          "file": "layers/ear_R_f531e690c137.png"
+        },
+        "face_base": {
+          "x": 286,
+          "y": 122,
+          "w": 452,
+          "h": 445,
+          "file": "layers/face_base_6e6c4ee30766.png"
+        },
+        "expr_overlay": {
+          "x": 383,
+          "y": 345,
+          "w": 261,
+          "h": 178,
+          "file": "layers/expr_overlay_55671008ca62.png"
+        },
+        "eye_iris_L": {
+          "x": 392,
+          "y": 404,
+          "w": 69,
+          "h": 84,
+          "file": "layers/eye_iris_L_306f13351e2e.png"
+        },
+        "eye_sclera_L": {
+          "x": 374,
+          "y": 411,
+          "w": 101,
+          "h": 81,
+          "file": "layers/eye_sclera_L_d56cb91211ce.png"
+        },
+        "eye_lash_open_L": {
+          "x": 354,
+          "y": 390,
+          "w": 128,
+          "h": 104,
+          "file": "layers/eye_lash_open_L_d54360ebeb45.png"
+        },
+        "eye_iris_R": {
+          "x": 563,
+          "y": 401,
+          "w": 69,
+          "h": 87,
+          "file": "layers/eye_iris_R_f856bd677e29.png"
+        },
+        "eye_sclera_R": {
+          "x": 549,
+          "y": 409,
+          "w": 102,
+          "h": 83,
+          "file": "layers/eye_sclera_R_344a71c47140.png"
+        },
+        "eye_lash_open_R": {
+          "x": 542,
+          "y": 389,
+          "w": 128,
+          "h": 106,
+          "file": "layers/eye_lash_open_R_1ded6e7cedb3.png"
+        },
+        "side_lock_L": {
+          "x": 252,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_L_16dbaaa9604f.png"
+        },
+        "side_lock_R": {
+          "x": 617,
+          "y": 270,
+          "w": 155,
+          "h": 357,
+          "file": "layers/side_lock_R_658a328c7357.png"
+        },
+        "front_bangs": {
+          "x": 249,
+          "y": 121,
+          "w": 528,
+          "h": 413,
+          "file": "layers/front_bangs_b81344ebdc34.png"
+        },
+        "hairclip": {
+          "x": 635,
+          "y": 255,
+          "w": 91,
+          "h": 99,
+          "file": "layers/hairclip_9dfdfbad8349.png"
+        },
+        "ahoge": {
+          "x": 466,
+          "y": 42,
+          "w": 115,
+          "h": 121,
+          "file": "layers/ahoge_b09f02dbf764.png"
+        }
+      }
+    },
+    "sleep": {
+      "root": [
+        512,
+        991
+      ],
+      "pelvis": [
+        514,
+        690
+      ],
+      "torso": [
+        514,
+        686
+      ],
+      "skirt": [
+        514,
+        686
+      ],
+      "head": [
+        520,
+        560
+      ],
+      "ear_L": [
+        360,
+        212
+      ],
+      "ear_R": [
+        690,
+        224
+      ],
+      "ahoge": [
+        548,
+        138
+      ],
+      "arms_clasped": [
+        516,
+        612
+      ],
+      "bubbleAnchor": [
+        540,
+        514
+      ],
+      "foot_L": [
+        466,
+        988
+      ],
+      "foot_R": [
+        558,
+        987
+      ],
+      "hairAnchor": [
+        522,
+        344
+      ],
+      "hasEyes": false,
+      "bonesViz": [
+        [
+          "root",
+          [
+            512,
+            991
+          ],
+          [
+            514,
+            690
+          ],
+          "#5B4B8A"
+        ],
+        [
+          "torso",
+          [
+            514,
+            686
+          ],
+          [
+            520,
+            560
+          ],
+          "#4F7BFF"
+        ],
+        [
+          "head",
+          [
+            520,
+            560
+          ],
+          [
+            536,
+            326
+          ],
+          "#9B5CFF"
+        ],
+        [
+          "skirt",
+          [
+            514,
+            686
+          ],
+          [
+            512,
+            926
+          ],
+          "#D966B8"
+        ],
+        [
+          "arms_cls",
+          [
+            516,
+            612
+          ],
+          [
+            524,
+            722
+          ],
+          "#FF7A2F"
+        ],
+        [
+          "ear_L",
+          [
+            360,
+            212
+          ],
+          [
+            228,
+            214
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ear_R",
+          [
+            690,
+            224
+          ],
+          [
+            798,
+            228
+          ],
+          "#FF4D8D"
+        ],
+        [
+          "ahoge",
+          [
+            548,
+            138
+          ],
+          [
+            608,
+            86
+          ],
+          "#F5B82E"
+        ]
+      ],
+      "parts": {
+        "hair_back": {
+          "x": 160,
+          "y": 124,
+          "w": 664,
+          "h": 758,
+          "file": "layers/hair_back_6953dfe9fabe.png"
+        },
+        "foot_L": {
+          "x": 431,
+          "y": 799,
+          "w": 82,
+          "h": 200,
+          "file": "layers/foot_L_1b93358a38f1.png"
+        },
+        "foot_R": {
+          "x": 518,
+          "y": 807,
+          "w": 89,
+          "h": 187,
+          "file": "layers/foot_R_2748f290e473.png"
+        },
+        "skirt": {
+          "x": 298,
+          "y": 652,
+          "w": 424,
+          "h": 300,
+          "file": "layers/skirt_efd6da82ad55.png"
+        },
+        "torso": {
+          "x": 411,
+          "y": 534,
+          "w": 191,
+          "h": 153,
+          "file": "layers/torso_f51eca9c2915.png"
+        },
+        "arms_clasped": {
+          "x": 398,
+          "y": 570,
+          "w": 243,
+          "h": 183,
+          "file": "layers/arms_clasped_2c2f0699dead.png"
+        },
+        "ear_L": {
+          "x": 216,
+          "y": 137,
+          "w": 213,
+          "h": 185,
+          "file": "layers/ear_L_35a461c8ff54.png"
+        },
+        "ear_R": {
+          "x": 628,
+          "y": 155,
+          "w": 203,
+          "h": 178,
+          "file": "layers/ear_R_dc973404c3dc.png"
+        },
+        "face_base": {
+          "x": 277,
+          "y": 120,
+          "w": 500,
+          "h": 511,
+          "file": "layers/face_base_63e7cf154bd4.png"
+        },
+        "ahoge": {
+          "x": 523,
+          "y": 58,
+          "w": 123,
+          "h": 121,
+          "file": "layers/ahoge_018e339a711a.png"
+        }
+      }
+    }
+  },
+  "props": {
+    "prop_bubble": {
+      "x": 460,
+      "y": 476,
+      "w": 89,
+      "h": 89,
+      "file": "props/prop_bubble.png"
+    },
+    "prop_question": {
+      "x": 805,
+      "y": 115,
+      "w": 99,
+      "h": 124,
+      "file": "props/prop_question.png"
+    }
+  },
+  "shadingEdition": "v7.3-cel-crisp",
+  "padScale": 0.905,
+  "insetFracs": {
+    "left": 0.192,
+    "right": 0.192,
+    "top": 0.126,
+    "bottom": 0.024
+  },
+  "spinFrames": [
+    {
+      "deg": 45,
+      "file": "spin/spin_045.png",
+      "x": 228.93,
+      "y": 47.95,
+      "w": 651.21,
+      "h": 948.15,
+      "pivotX": 512,
+      "clip": [
+        665.1,
+        340.8
+      ]
+    },
+    {
+      "deg": 90,
+      "file": "spin/spin_090.png",
+      "x": 293.81,
+      "y": 43.63,
+      "w": 590.42,
+      "h": 952.49,
+      "pivotX": 512,
+      "clip": [
+        579.8,
+        346.0
+      ]
+    },
+    {
+      "deg": 135,
+      "file": "spin/spin_135.png",
+      "x": 250.98,
+      "y": 45.68,
+      "w": 629.51,
+      "h": 950.43,
+      "pivotX": 512,
+      "clip": null
+    },
+    {
+      "deg": 180,
+      "file": "spin/spin_180.png",
+      "x": 191.08,
+      "y": 41.57,
+      "w": 641.85,
+      "h": 954.54,
+      "pivotX": 512,
+      "clip": null
+    },
+    {
+      "deg": 225,
+      "file": "spin/spin_225.png",
+      "x": 145.9,
+      "y": 43.63,
+      "w": 631.56,
+      "h": 954.54,
+      "pivotX": 512,
+      "clip": null
+    },
+    {
+      "deg": 270,
+      "file": "spin/spin_270.png",
+      "x": 141.82,
+      "y": 43.63,
+      "w": 590.42,
+      "h": 952.49,
+      "pivotX": 512,
+      "clip": null
+    },
+    {
+      "deg": 315,
+      "file": "spin/spin_315.png",
+      "x": 160.7,
+      "y": 48.05,
+      "w": 629.3,
+      "h": 948.04,
+      "pivotX": 512,
+      "clip": [
+        722.6,
+        350.4
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agy-pet",
+  "displayName": "Agy Pet",
+  "version": "1.0.0",
+  "description": "Google Antigravity 原生桌面宠物插件：41 层闭合立绘与 8 方位 360° 转身动画，支持原生侧边栏快捷控制、自由悬浮与弹簧抛飞物理，实时汇报多项目任务进度与状态。",
+  "author": {
+    "name": "dongxinli",
+    "url": "https://github.com/dongxinli"
+  },
+  "homepage": "https://github.com/dongxinli/agy-pet",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dongxinli/agy-pet.git"
+  },
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "打开 Agy 桌面宠物",
+    "打开 Agy 桌宠的任务看板",
+    "查看当前各项目任务状态"
+  ]
+}
