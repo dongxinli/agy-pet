@@ -49,7 +49,8 @@
   class AgyLiveRigEngine {
     constructor(canvas) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext('2d', { willReadFrequently: true });
+      // Keep the visible transparent window backing store on the GPU (avoid global software fallback stalls)
+      this.ctx = canvas.getContext('2d');
       this.displaySize = 236;
       this.pixelSize = 472;
       this.renderSize = 590;
@@ -60,11 +61,27 @@
       this.outlinePx = 1.15;
       this.sharpCopy = null;
 
-      // Progressive supersampling pyramid (`1024 -> 590 -> 373 -> 236`, every step < 1.75x so zero aliasing!)
+      // Keep supersampled puppet buffers on the GPU (RTX/iGPU rasterizes 200+ mesh slices in sub-ms);
+      // frame-rate capping (30 fps idle / 60 fps active) prevents saturating high-refresh displays.
       this.ssBuf = document.createElement('canvas');
       this.ssCtx = this.ssBuf.getContext('2d');
       this.midBuf = document.createElement('canvas');
       this.midCtx = this.midBuf.getContext('2d');
+      this.sharpBuf = document.createElement('canvas');
+      this.sharpCtx = this.sharpBuf.getContext('2d', { willReadFrequently: true });
+      this.bakedSpin = [];
+      this.bakedSpinDone = 0;
+      this.bakedSpinKey = '';
+      this.spinBakeTimer = null;
+      this.spinElapsed = 0;
+      this.spinPhase = 'none'; // 'none' | 'enter' | 'loop' | 'settle'
+      this.spinPhaseT = 0;
+      this.spinAngle = 0;
+      this.spinEnterRig = 'idle';
+      this.spinEnterLogical = 'idle';
+      this.pendingSpinExit = null;
+      this.spinEyeSquint = 0;
+      this.spinBridgeMix = 0;
 
       this.renderer = null;
       this.loadToken = 0;
@@ -77,6 +94,8 @@
       this.manualBlinkT = -1;
       this.errorShake = 0;
       this.petHappiness = 0;
+      this.petSmooth = 0;
+      this.petHoldT = 0;
       this.petMoveAcc = 0;
       this.petCooldown = 0;
       this.earHoldL = 0;
@@ -90,6 +109,7 @@
       this.fadeBuf = document.createElement('canvas');
       this.fadeCtx = this.fadeBuf.getContext('2d');
       this.fadeAlpha = 0;
+      this.fadeDuration = 0.14;
 
       // Smoothed world cursor gaze in local (mirrored) space
       this.gazeTarget = { x: 0, y: 0, active: false };
@@ -148,10 +168,16 @@
         this.canvas.height = px;
         this.fadeBuf.width = px;
         this.fadeBuf.height = px;
+        this.sharpBuf.width = px;
+        this.sharpBuf.height = px;
+        this.bakedSpinKey = '';
+        this.bakedSpinDone = 0;
       }
       if (this.ssBuf.width !== ss || this.ssBuf.height !== ss) {
         this.ssBuf.width = ss;
         this.ssBuf.height = ss;
+        this.bakedSpinKey = '';
+        this.bakedSpinDone = 0;
       }
       if (this.midBuf.width !== mid || this.midBuf.height !== mid) {
         this.midBuf.width = mid;
@@ -199,26 +225,499 @@
       if (token !== this.loadToken) return;
 
       this.renderer = new Core.AgyRigV6Renderer({ spec }, loadedImages, loadedProps, loadedSpin);
+      this.bakedSpin = [];
+      this.bakedSpinDone = 0;
+      this.bakedSpinKey = '';
+      this.scheduleSpinBake(60);
       this.render();
+    }
+
+    scheduleSpinBake(delayMs = 16) {
+      if (this.spinBakeTimer) clearTimeout(this.spinBakeTimer);
+      this.spinBakeTimer = setTimeout(() => {
+        this.spinBakeTimer = null;
+        if (!this.ensureBakedSpin(8)) {
+          const r = this.renderer;
+          if (r && r.spec?.spinLoopClosed && this.pixelSize >= 16) {
+            this.scheduleSpinBake(16);
+          }
+        }
+      }, delayMs);
+    }
+
+    downsampleTo(targetCtx, w, h) {
+      targetCtx.clearRect(0, 0, w, h);
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = 'high';
+      if (this.renderSize > w * 1.45 && this.midBuf.width > w) {
+        const mc = this.midCtx;
+        mc.clearRect(0, 0, this.midBuf.width, this.midBuf.height);
+        mc.imageSmoothingEnabled = true;
+        mc.imageSmoothingQuality = 'high';
+        mc.drawImage(this.ssBuf, 0, 0, this.renderSize, this.renderSize, 0, 0, this.midBuf.width, this.midBuf.height);
+        targetCtx.drawImage(this.midBuf, 0, 0, this.midBuf.width, this.midBuf.height, 0, 0, w, h);
+      } else {
+        targetCtx.drawImage(this.ssBuf, 0, 0, this.renderSize, this.renderSize, 0, 0, w, h);
+      }
+    }
+
+    ensureBakedSpin(batchLimit = 0) {
+      const r = this.renderer;
+      if (!r || !r.spec?.spinLoopClosed) return false;
+      const meta = Array.isArray(r.spec.spinFrames) ? r.spec.spinFrames : [];
+      const count = Math.min(meta.length, r.spinFrames.length);
+      if (count < 8 || this.pixelSize < 16) return false;
+      const key = `${count}:${this.pixelSize}:${this.renderSize}:${this.outlinePx}`;
+      if (this.bakedSpinKey === key && this.bakedSpinDone >= count && this.bakedSpin.length === count) return true;
+      if (this.bakedSpinKey !== key || this.bakedSpin.length !== count) {
+        this.bakedSpin = new Array(count).fill(null);
+        this.bakedSpinDone = 0;
+        this.bakedSpinKey = key;
+      }
+      const px = this.pixelSize;
+      const sharpAmt = px <= 320 ? 0.40 : (px <= 480 ? 0.26 : 0.14);
+      const end = batchLimit > 0 ? Math.min(count, this.bakedSpinDone + batchLimit) : count;
+      for (let i = this.bakedSpinDone; i < end; i += 1) {
+        r.bakeSpinFrameToCanvas(this.ssCtx, this.renderSize, r.spinFrames[i], meta[i], this.padScale, this.baseY, this.outlinePx, '#5A4478');
+        this.downsampleTo(this.sharpCtx, px, px);
+        this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
+        const tile = document.createElement('canvas');
+        tile.width = px;
+        tile.height = px;
+        const tc = tile.getContext('2d');
+        tc.drawImage(this.sharpBuf, 0, 0);
+        this.bakedSpin[i] = tile;
+      }
+      this.bakedSpinDone = end;
+      return this.bakedSpinDone >= count;
+    }
+
+    needsHighFps() {
+      return (
+        this.rigState === 'spin' ||
+        this.spinPhase !== 'none' ||
+        this.rigState === 'happy' ||
+        this.fadeAlpha > 0.01 ||
+        this.petSmooth > 0.01 ||
+        this.petHappiness > 0.01 ||
+        this.earHoldL > 0.01 ||
+        this.earHoldR > 0.01 ||
+        this.manualBlinkT >= 0 ||
+        this.errorShake > 0.01 ||
+        Math.abs(this.sp.hairTip.v) > 8 ||
+        Math.abs(this.sp.skirtFlip.v) > 10 ||
+        Math.abs(this.sp.earL.v) > 6 ||
+        Math.abs(this.sp.earR.v) > 6
+      );
+    }
+
+    beginSpinSettle() {
+      this.spinPhase = 'settle';
+      this.spinPhaseT = 0;
+      // Follow-through angular momentum impulse so hair, ahoge and skirt trail smoothly to rest
+      const sp = this.sp;
+      sp.hairMid.v -= 78;
+      sp.hairTip.v -= 138;
+      sp.sideL.v -= 56;
+      sp.sideR.v -= 48;
+      sp.bangsRot.v -= 22;
+      sp.ahogeBase.v -= 68;
+      sp.ahogeTip.v -= 125;
+      sp.earL.v -= 18;
+      sp.earR.v += 16;
+      sp.skirtSwing.v -= 88;
+      sp.skirtFlare.v += 0.24;
+      sp.skirtFlip.v += 95;
+      sp.laceEnergy.v += 28;
+    }
+
+    advanceSpinState(dt) {
+      const sStep = (e0, e1, x) => {
+        const v = clamp((x - e0) / (e1 - e0), 0, 1);
+        return v * v * (3 - 2 * v);
+      };
+      this.spinElapsed += dt;
+      let rem = dt;
+      if (this.spinPhase === 'none') {
+        this.spinPhase = 'enter';
+        this.spinPhaseT = 0;
+      }
+      if (this.spinPhase === 'enter') {
+        const enterDur = this.spinEnterRig === 'idle' ? 0.24 : 0.18;
+        this.spinPhaseT += rem;
+        if (this.spinPhaseT >= enterDur) {
+          rem = this.spinPhaseT - enterDur;
+          this.spinPhase = 'loop';
+          this.spinPhaseT = 0;
+          this.spinAngle = 0;
+        } else {
+          rem = 0;
+        }
+      }
+      if (this.spinPhase === 'loop' && rem >= 0) {
+        const rev = this.bakedSpin.length >= 48 ? 1.60 : 1.48;
+        const prevRev = Math.floor(this.spinAngle);
+        const revFrac = this.spinAngle - prevRev;
+        if (this.pendingSpinExit && prevRev >= 1 && revFrac < 0.05) {
+          this.spinAngle = prevRev;
+          this.beginSpinSettle();
+          rem = 0;
+        } else if (rem > 0) {
+          const rampIn = this.spinAngle < 0.12 ? lerp(0.64, 1.0, sStep(0, 0.12, this.spinAngle)) : 1.0;
+          const rampOut =
+            this.pendingSpinExit && revFrac > 0.78
+              ? lerp(1.0, 0.56, sStep(0.78, 1.0, revFrac))
+              : 1.0;
+          const nextAngle = this.spinAngle + (rem * Math.min(rampIn, rampOut)) / rev;
+          this.spinPhaseT += rem;
+          if (this.pendingSpinExit && Math.floor(nextAngle) > prevRev) {
+            this.spinAngle = Math.floor(nextAngle);
+            this.beginSpinSettle();
+          } else {
+            this.spinAngle = nextAngle;
+          }
+          rem = 0;
+        }
+      }
+      if (this.spinPhase === 'settle') {
+        const exitRig = this.pendingSpinExit ? this.pendingSpinExit.rig : 'idle';
+        const settleDur = exitRig === 'idle' ? 0.28 : 0.24;
+        this.spinPhaseT += rem;
+        if (this.spinPhaseT >= settleDur) {
+          const target = this.pendingSpinExit || { logical: 'idle', rig: 'idle' };
+          this.logicalPose = target.logical;
+          this.rigState = target.rig;
+          this.spinPhase = 'none';
+          this.spinPhaseT = 0;
+          this.pendingSpinExit = null;
+          this.spinEyeSquint = 0;
+          this.spinBridgeMix = 0;
+          this.fadeAlpha = 0;
+        }
+      }
+    }
+
+    renderRigBridgeToSharpBuf(rigState, logicalPose) {
+      const prevRig = this.rigState;
+      const prevLogical = this.logicalPose;
+      this.rigState = rigState;
+      this.logicalPose = logicalPose || rigState;
+      const pose = this.composePose();
+      this.rigState = prevRig;
+      this.logicalPose = prevLogical;
+
+      const isCelebrate = rigState === 'happy';
+      const gemGlow = isCelebrate ? 1.18 : (rigState === 'sleep' ? 0.42 : 0.86);
+      // Rendered at un-floated baseY so caller applies floatPx identically to bakedSpin tiles
+      this.renderer.render(this.ssCtx, this.renderSize, pose, {
+        bg: null,
+        showBones: false,
+        showShadow: false,
+        padScale: this.padScale,
+        baseY: this.baseY,
+        outlinePx: this.outlinePx,
+        outlineColor: '#5A4478',
+        enableAO: true,
+        timeSec: this.time,
+        gemGlow,
+        gemMode: isCelebrate ? 'celebrate' : 'calm',
+        unmirrorText: this.mirrorFlag === -1
+      });
+      const px = this.pixelSize;
+      this.downsampleTo(this.sharpCtx, px, px);
+      const sharpAmt = px <= 320 ? 0.42 : (px <= 480 ? 0.27 : 0.15);
+      this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
+      return this.sharpBuf;
+    }
+
+    renderSpinFast() {
+      if (!this.ensureBakedSpin()) {
+        this.spinPhase = 'none';
+        this.spinEyeSquint = 0;
+        this.spinBridgeMix = 0;
+        return false;
+      }
+      const r = this.renderer;
+      const meta = r.spec.spinFrames;
+      const count = this.bakedSpin.length;
+      const px = this.pixelSize;
+      const out = this.ctx;
+      const floatPx = (this.floatOffsetCss / Math.max(96, this.displaySize)) * px;
+      const sStep = (e0, e1, x) => {
+        const v = clamp((x - e0) / (e1 - e0), 0, 1);
+        return v * v * (3 - 2 * v);
+      };
+
+      let idxA = 0;
+      let idxB = 0;
+      let blend = 0;
+      let dy = 0;
+      let sx = 1;
+      let sy = 1;
+      let rotDeg = 0;
+      let swirl = 0;
+      let spinAng = 0;
+      let bridgeRig = null;
+      let bridgeLogical = null;
+      let spinWeight = 1;
+
+      if (this.spinPhase === 'enter') {
+        const isIdle = this.spinEnterRig === 'idle';
+        const dur = isIdle ? 0.24 : 0.18;
+        const u = clamp(this.spinPhaseT / dur, 0, 1);
+        if (u < 0.58) {
+          const k = sStep(0, 0.58, u);
+          dy = k * px * 0.013;
+          sy = 1 - k * 0.054;
+          sx = 1 + k * 0.045;
+          rotDeg = 2.3 * k;
+        } else {
+          const k = sStep(0.58, 1.0, u);
+          dy = lerp(px * 0.013, 0, k);
+          sy = lerp(0.946, 1.0, k);
+          sx = lerp(1.045, 1.0, k);
+          rotDeg = lerp(2.3, -1.4, k);
+        }
+        bridgeRig = this.spinEnterRig;
+        bridgeLogical = this.spinEnterLogical;
+        if (isIdle) {
+          this.spinEyeSquint = sStep(0.04, 0.54, u);
+          this.spinBridgeMix = sStep(0.0, 0.56, u);
+          spinWeight = sStep(0.52, 1.0, u);
+        } else {
+          this.spinEyeSquint = 0;
+          this.spinBridgeMix = 0;
+          spinWeight = sStep(0.24, 1.0, u);
+        }
+      } else if (this.spinPhase === 'settle') {
+        const exitRig = this.pendingSpinExit ? this.pendingSpinExit.rig : 'idle';
+        const exitLogical = this.pendingSpinExit ? this.pendingSpinExit.logical : 'idle';
+        const isIdle = exitRig === 'idle';
+        const dur = isIdle ? 0.28 : 0.24;
+        const u = clamp(this.spinPhaseT / dur, 0, 1);
+        if (u < 0.36) {
+          const k = sStep(0, 0.36, u);
+          dy = k * px * 0.014;
+          sy = 1 - k * 0.044;
+          sx = 1 + k * 0.036;
+          rotDeg = lerp(-1.4, 1.1, k);
+        } else {
+          const k = sStep(0.36, 1.0, u);
+          const bounce = Math.sin(k * Math.PI) * (1 - k);
+          dy = lerp(px * 0.014, 0, k) - bounce * px * 0.004;
+          sy = lerp(0.956, 1.0, k) + bounce * 0.012;
+          sx = lerp(1.036, 1.0, k) - bounce * 0.010;
+          rotDeg = lerp(1.1, 0, k);
+        }
+        bridgeRig = exitRig;
+        bridgeLogical = exitLogical;
+        if (isIdle) {
+          this.spinEyeSquint = 1 - sStep(0.34, 1.0, u);
+          this.spinBridgeMix = 1 - sStep(0.32, 1.0, u);
+          spinWeight = 1 - sStep(0.0, 0.44, u);
+        } else {
+          this.spinEyeSquint = 0;
+          this.spinBridgeMix = 0;
+          spinWeight = 1 - sStep(0.0, 0.62, u);
+        }
+      } else {
+        this.spinEyeSquint = 0;
+        this.spinBridgeMix = 0;
+        const revFrac = ((this.spinAngle % 1) + 1) % 1;
+        // Locate neighboring frames via precomputed perceptual arc-length timestamps `u`
+        let lo = 0;
+        for (let i = count - 1; i >= 0; i -= 1) {
+          if (revFrac >= (meta[i].u ?? i / count)) {
+            lo = i;
+            break;
+          }
+        }
+        const hi = (lo + 1) % count;
+        const u0 = meta[lo].u ?? lo / count;
+        const u1 = hi === 0 ? 1.0 : (meta[hi].u ?? hi / count);
+        const frac = clamp((revFrac - u0) / Math.max(1e-4, u1 - u0), 0, 1);
+        if (count >= 48) {
+          // Dense RIFE-interpolated turnaround: crisp opaque direct blit without crossfade ghosting
+          idxA = frac < 0.5 ? lo : hi;
+          idxB = idxA;
+          blend = 0;
+        } else {
+          idxA = lo;
+          idxB = hi;
+          blend = sStep(0.16, 0.84, frac);
+        }
+        const air = Math.sin(revFrac * Math.PI);
+        const edgeDist = Math.min(revFrac, 1 - revFrac);
+        const touchInGate = sStep(0.0, 0.14, this.spinAngle);
+        const touchOutGate = this.pendingSpinExit ? 1 - sStep(0.86, 1.0, revFrac) : 1;
+        const touch = Math.exp(-Math.pow(edgeDist / 0.06, 2)) * touchInGate * touchOutGate;
+        dy = -Math.pow(air, 0.72) * px * 0.025 + touch * px * 0.004;
+        sy = 1 + air * 0.015 - touch * 0.018;
+        sx = 1 - air * 0.009 + touch * 0.015;
+        rotDeg = -Math.cos(revFrac * Math.PI * 2) * 1.4;
+        swirl = Math.pow(air, 0.80);
+        spinAng = revFrac * Math.PI * 2;
+      }
+
+      const pivotX = px * 0.5;
+      const pivotY = px * (this.baseY / 1024) + floatPx;
+      const scale = px / 1024;
+      const drawRibbons = (front) => {
+        if (swirl <= 0.08) return;
+        out.save();
+        out.translate(0, floatPx);
+        out.scale(scale, scale);
+        out.translate(512, this.baseY);
+        out.scale(this.padScale, this.padScale);
+        out.translate(-512, -991);
+        r.drawSpinSwirlRibbons(out, swirl, spinAng, front);
+        out.restore();
+      };
+
+      const bridgeCanvas = bridgeRig && spinWeight < 0.995
+        ? this.renderRigBridgeToSharpBuf(bridgeRig, bridgeLogical)
+        : null;
+
+      out.save();
+      out.clearRect(0, 0, px, px);
+      out.imageSmoothingEnabled = true;
+      out.imageSmoothingQuality = 'high';
+      drawRibbons(false);
+
+      // Shared squash/tilt/float matrix eliminates ghost separation between live rig and spin_00
+      out.save();
+      out.translate(pivotX, pivotY + dy);
+      if (rotDeg) out.rotate((rotDeg * Math.PI) / 180);
+      if (sx !== 1 || sy !== 1) out.scale(sx, sy);
+      out.translate(-pivotX, -(pivotY - floatPx));
+      if (bridgeCanvas && spinWeight <= 0.005) {
+        out.drawImage(bridgeCanvas, 0, 0);
+      } else if (bridgeCanvas && spinWeight < 0.995) {
+        // Hold under-layer opaque until 66% mix to avoid translucent dip mid-transition
+        if (this.spinPhase === 'enter') {
+          out.globalAlpha = sStep(1.0, 0.66, spinWeight);
+          out.drawImage(bridgeCanvas, 0, 0);
+          out.globalAlpha = spinWeight;
+          out.drawImage(this.bakedSpin[0], 0, 0);
+        } else {
+          const rigWeight = 1 - spinWeight;
+          out.globalAlpha = sStep(1.0, 0.66, rigWeight);
+          out.drawImage(this.bakedSpin[0], 0, 0);
+          out.globalAlpha = rigWeight;
+          out.drawImage(bridgeCanvas, 0, 0);
+        }
+        out.globalAlpha = 1;
+      } else if (blend <= 0.01 || idxA === idxB) {
+        out.drawImage(this.bakedSpin[idxA], 0, 0);
+      } else if (blend >= 0.99) {
+        out.drawImage(this.bakedSpin[idxB], 0, 0);
+      } else {
+        out.globalAlpha = sStep(1.0, 0.50, blend);
+        out.drawImage(this.bakedSpin[idxA], 0, 0);
+        out.globalAlpha = blend;
+        out.drawImage(this.bakedSpin[idxB], 0, 0);
+        out.globalAlpha = 1;
+      }
+      if (spinWeight > 0.35) {
+        const cm = (blend < 0.5 ? meta[idxA] : meta[idxB])?.clip;
+        if (Array.isArray(cm) && cm.length === 2) {
+          out.save();
+          out.globalAlpha *= sStep(0.35, 0.85, spinWeight);
+          out.scale(scale, scale);
+          const gx = 512 + (cm[0] - 512) * this.padScale;
+          const gy = this.baseY + (cm[1] - 991) * this.padScale;
+          r.drawGeminiGemShimmer(out, gx, gy, 34.0 * this.padScale, this.time, 0.0, 1.05, 0.04, 'celebrate');
+          out.restore();
+        }
+      }
+      out.restore();
+
+      drawRibbons(true);
+      if (this.fadeAlpha > 0.01) {
+        const fa = this.fadeAlpha;
+        out.globalAlpha = fa * fa * (3 - 2 * fa);
+        out.drawImage(this.fadeBuf, 0, 0);
+      }
+      out.restore();
+      return true;
     }
 
     setPose(pose) {
       const nextLogical = String(pose || 'idle');
       const nextRig = mapLogicalToRigState(nextLogical);
+      const hasClosedSpin = Boolean(this.renderer?.spec?.spinLoopClosed);
+
+      // Graceful front-aligned spin exit for non-urgent transitions (e.g. returning to idle / thinking)
+      if (this.rigState === 'spin' && hasClosedSpin && this.spinPhase !== 'none') {
+        if (nextRig === 'spin') {
+          this.pendingSpinExit = null;
+          if (this.spinPhase === 'settle') {
+            this.spinPhase = 'enter';
+            this.spinPhaseT = 0;
+            this.spinEnterRig = 'idle';
+            this.spinEnterLogical = 'idle';
+          }
+          this.logicalPose = nextLogical;
+          return;
+        }
+        const urgent =
+          nextLogical === 'drag' ||
+          nextLogical === 'error' ||
+          nextRig === 'sleep' ||
+          nextRig === 'happy';
+        if (!urgent) {
+          this.pendingSpinExit = { logical: nextLogical, rig: nextRig };
+          if (this.spinPhase === 'enter' && this.spinPhaseT < 0.08) {
+            const settleDur = nextRig === 'idle' ? 0.28 : 0.24;
+            this.spinPhase = 'settle';
+            this.spinPhaseT = settleDur * 0.68;
+          }
+          return;
+        }
+        this.pendingSpinExit = null;
+        this.spinPhase = 'none';
+        this.spinPhaseT = 0;
+        this.spinEyeSquint = 0;
+        this.spinBridgeMix = 0;
+      }
+
       if (nextRig !== this.rigState && this.renderer && this.canvas.width > 0) {
-        // Snapshot current frame for a crisp 115ms cross-dissolve across distinct poses
-        this.fadeCtx.clearRect(0, 0, this.fadeBuf.width, this.fadeBuf.height);
-        this.fadeCtx.drawImage(this.canvas, 0, 0);
-        this.fadeAlpha = 1.0;
-        this.phase = 0;
-        // Inject tiny settle pulse so transitions carry physical life
-        this.sp.ahogeTip.v += 95;
-        this.sp.earL.v -= 24;
-        this.sp.earR.v += 24;
-        if (nextRig === 'happy') {
-          this.sp.skirtFlip.v += 160;
-          this.sp.laceEnergy.v += 45;
-          this.sp.hairLift.v += 60;
+        if (nextRig === 'spin' && hasClosedSpin) {
+          this.spinEnterRig = this.rigState || 'idle';
+          this.spinEnterLogical = this.logicalPose || 'idle';
+          this.spinPhase = 'enter';
+          this.spinPhaseT = 0;
+          this.spinElapsed = 0;
+          this.spinAngle = 0;
+          this.pendingSpinExit = null;
+          this.fadeAlpha = 0;
+          this.sp.yaw.v *= 0.25;
+          this.sp.headRot.v *= 0.25;
+          this.sp.hairMid.v += 28;
+          this.sp.hairTip.v += 46;
+          this.sp.skirtSwing.v += 32;
+        } else {
+          const involvesSpin = nextRig === 'spin' || this.rigState === 'spin';
+          this.fadeCtx.clearRect(0, 0, this.fadeBuf.width, this.fadeBuf.height);
+          this.fadeCtx.drawImage(this.canvas, 0, 0);
+          this.fadeAlpha = 1.0;
+          this.fadeDuration = involvesSpin ? 0.20 : 0.14;
+          this.phase = 0;
+          if (nextRig === 'spin') this.spinElapsed = 0;
+          if (involvesSpin) {
+            this.sp.yaw.v *= 0.25;
+            this.sp.headRot.v *= 0.35;
+          } else {
+            // Inject tiny settle pulse so transitions carry physical life
+            this.sp.ahogeTip.v += 95;
+            this.sp.earL.v -= 24;
+            this.sp.earR.v += 24;
+          }
+          if (nextRig === 'happy') {
+            this.sp.skirtFlip.v += 160;
+            this.sp.laceEnergy.v += 45;
+            this.sp.hairLift.v += 60;
+          }
         }
       }
       if (nextLogical === 'error' && this.logicalPose !== 'error') {
@@ -444,16 +943,20 @@
       const fx = clamp(du * 640, -140, 140);
       const fy = clamp(dv * 520, -120, 120);
 
-      // Gentle crown petting zone between the two cat ears -> cozy squinted bliss!
-      if (u >= 0.41 && u <= 0.59 && v >= 0.14 && v <= 0.34) {
-        sp.ahogeBase.v += fx * 1.1;
-        sp.ahogeTip.v += fx * 1.65;
-        sp.bangsRot.v += fx * 0.22;
-        const dir = du > 0.005 ? 1 : du < -0.005 ? -1 : 0;
+      // Gentle crown petting zone between the two cat ears -> silky continuous crescent-eye squint
+      if (u >= 0.41 && u <= 0.59 && v >= 0.14 && v <= 0.36) {
+        sp.ahogeBase.v += fx * 0.95;
+        sp.ahogeTip.v += fx * 1.45;
+        sp.bangsRot.v += fx * 0.20;
+        const stroke = Math.abs(du) + Math.abs(dv) * 0.45;
+        this.petHappiness = clamp(this.petHappiness + stroke * 3.1, 0, 1);
+        this.petHoldT = Math.max(this.petHoldT, 0.52);
+        const dir = du > 0.004 ? 1 : du < -0.004 ? -1 : 0;
         if (dir !== 0) {
           this.petMoveAcc += Math.abs(du);
           if (this.brush.lastDir !== 0 && dir !== this.brush.lastDir && this.petMoveAcc > 0.055) {
-            this.petHappiness = clamp(this.petHappiness + 0.42, 0, 1);
+            this.petHappiness = clamp(this.petHappiness + 0.10, 0, 1);
+            this.petHoldT = 0.68;
             this.petMoveAcc = 0;
             if (this.petCooldown <= 0 && typeof this.onPettingHeart === 'function') {
               this.petCooldown = 0.85;
@@ -511,15 +1014,24 @@
       const act = Core.ACTIONS[this.rigState] || Core.ACTIONS.idle;
       const rate = this.logicalPose === 'working' ? 1.24 : this.logicalPose === 'drag' ? 0.85 : 1.0;
       this.phase = (this.phase + (dt * rate) / act.duration) % 1;
+      if (this.rigState === 'spin') this.advanceSpinState(dt);
 
-      if (this.fadeAlpha > 0) this.fadeAlpha = Math.max(0, this.fadeAlpha - dt / 0.115);
+      if (this.fadeAlpha > 0) this.fadeAlpha = Math.max(0, this.fadeAlpha - dt / (this.fadeDuration || 0.14));
       if (this.brush.earLCool > 0) this.brush.earLCool = Math.max(0, this.brush.earLCool - dt);
       if (this.brush.earRCool > 0) this.brush.earRCool = Math.max(0, this.brush.earRCool - dt);
       if (this.petCooldown > 0) this.petCooldown = Math.max(0, this.petCooldown - dt);
       if (this.earHoldL > 0) this.earHoldL = Math.max(0, this.earHoldL - dt * 1.35);
       if (this.earHoldR > 0) this.earHoldR = Math.max(0, this.earHoldR - dt * 1.65);
       if (this.earGlanceT > 0) this.earGlanceT = Math.max(0, this.earGlanceT - dt);
-      this.petHappiness = Math.max(0, this.petHappiness - dt * 0.34);
+      if (this.petHoldT > 0) {
+        this.petHoldT = Math.max(0, this.petHoldT - dt);
+      } else {
+        this.petHappiness = Math.max(0, this.petHappiness - dt * 0.62);
+      }
+      const petTau = this.petHappiness >= this.petSmooth ? 0.21 : 0.38;
+      this.petSmooth = lerp(this.petSmooth, this.petHappiness, 1 - Math.exp(-dt / petTau));
+      if (this.petSmooth < 0.002 && this.petHappiness <= 0) this.petSmooth = 0;
+      const petCurve = this.petSmooth * this.petSmooth * (3 - 2 * this.petSmooth);
       this.errorShake = Math.max(0, this.errorShake - dt * 1.35);
 
       if (this.manualBlinkT >= 0) {
@@ -543,8 +1055,8 @@
       const talking = nowMs < this.talkingUntil;
 
       // Physically driven target offsets (converge strictly to 0 at rest — zero artificial jitter!)
-      const tHeadRot = clamp(-vx * 0.0085 - ax * 0.0014 + (this.petHappiness > 0.08 ? Math.sin(this.time * 5.2) * 3.8 * this.petHappiness : 0), -11, 11);
-      const tHeadY = clamp(vy * 0.005 + ay * 0.0008 + (talking ? -Math.abs(Math.sin(this.time * 16)) * 2.2 : 0) + this.petHappiness * 2.4, -7, 8);
+      const tHeadRot = clamp(-vx * 0.0085 - ax * 0.0014 + Math.sin(this.time * 3.6) * 3.1 * petCurve, -11, 11);
+      const tHeadY = clamp(vy * 0.005 + ay * 0.0008 + (talking ? -Math.abs(Math.sin(this.time * 16)) * 2.2 : 0) + petCurve * 2.6, -7, 8);
       const tHairMid = clamp(-vx * 0.022 - ax * 0.0032, -26, 26);
       const tHairLift = clamp(fallSpeed * 0.028 - riseSpeed * 0.015 + ay * 0.0022, -18, 34);
       const tHairFlare = clamp(fallSpeed * 0.000062 + speedH * 0.000018 - riseSpeed * 0.000024, -0.022, 0.072);
@@ -553,7 +1065,7 @@
       const tSideR = clamp(-vx * 0.011 - ax * 0.0015 - tSideSpread, -17, 14);
       const tBangsRot = clamp(-vx * 0.0042 - ax * 0.0006, -5.0, 5.0);
       const tBangsLift = clamp(fallSpeed * 0.0085 - riseSpeed * 0.0035, -2.5, 9.5);
-      const tEarDroop = clamp(fallSpeed * 0.0048 + (isDangling ? 2.4 : 0) + this.petHappiness * 4.2, -3.5, 6.2);
+      const tEarDroop = clamp(fallSpeed * 0.0048 + (isDangling ? 2.4 : 0) + petCurve * 4.4, -3.5, 6.4);
       const tSkirtSwing = clamp(-vx * 0.026 - ax * 0.0034, -30, 30);
       const tSkirtFlare = clamp(fallSpeed * 0.00016 + speedH * 0.000038 - riseSpeed * 0.000062, -0.058, 0.165);
       const tSkirtFlip = clamp(fallSpeed * 0.044 - riseSpeed * 0.024 + ay * 0.0034 + speedH * 0.009, -24, 45);
@@ -570,23 +1082,24 @@
       const idleBiasYaw = hasChoreoYaw
         ? basePreview.poseYaw
         : (this.rigState === 'thinking' ? 0.34 : (this.rigState === 'happy' ? Math.sin(this.phase * Math.PI * 2) * 0.42 : 0.24 + Math.sin(this.time * 0.85) * 0.14));
-      const gazeYawW = hasChoreoYaw ? 0.16 : 0.78;
+      const isSpinning = this.rigState === 'spin';
+      const gazeYawW = isSpinning ? 0.0 : (hasChoreoYaw ? 0.16 : 0.78);
       const targetYaw = clamp(
         (this.gazeTarget.active ? this.gazeCur.x * gazeYawW + idleBiasYaw * (1 - gazeYawW) : idleBiasYaw) + clamp(vx * 0.00042, -0.35, 0.35),
-        -0.92,
-        0.92
+        -0.96,
+        0.96
       );
       const idleBiasPitch = hasChoreoPitch
         ? basePreview.posePitch
         : (this.rigState === 'thinking' ? -0.18 : 0.04);
-      const gazePitchW = hasChoreoPitch ? 0.14 : 0.64;
+      const gazePitchW = isSpinning ? 0.0 : (hasChoreoPitch ? 0.14 : 0.64);
       const targetPitch = clamp(
-        (this.gazeTarget.active ? this.gazeCur.y * gazePitchW + idleBiasPitch * (1 - gazePitchW) : idleBiasPitch) + clamp(vy * 0.00028, -0.25, 0.30) + this.petHappiness * 0.22,
+        (this.gazeTarget.active ? this.gazeCur.y * gazePitchW + idleBiasPitch * (1 - gazePitchW) : idleBiasPitch) + clamp(vy * 0.00028, -0.25, 0.30) + (isSpinning ? 0 : petCurve * 0.22),
         -0.72,
         0.72
       );
-      P.stepSpring1D(sp.yaw, targetYaw, hasChoreoYaw ? 10.5 : 8.2, 0.74, dt, -1, 1);
-      P.stepSpring1D(sp.pitch, targetPitch, hasChoreoPitch ? 11.2 : 8.6, 0.76, dt, -0.85, 0.85);
+      P.stepSpring1D(sp.yaw, targetYaw, isSpinning ? 17.5 : (hasChoreoYaw ? 10.5 : 8.2), isSpinning ? 0.88 : 0.74, dt, -1, 1);
+      P.stepSpring1D(sp.pitch, targetPitch, isSpinning ? 15.0 : (hasChoreoPitch ? 11.2 : 8.6), isSpinning ? 0.86 : 0.76, dt, -0.85, 0.85);
       P.stepSpring1D(sp.bodyYaw, sp.yaw.x * 0.56, 6.8, 0.80, dt, -0.68, 0.68);
       P.stepSpring1D(sp.headRot, tHeadRot, 12.5, 0.62, dt, -14, 14);
       P.stepSpring1D(sp.headY, tHeadY, 15.0, 0.68, dt, -10, 10);
@@ -684,13 +1197,28 @@
         p.gazeX = clamp(lerp(p.gazeX, this.earGlanceX, gw * 0.72), -1, 1);
         p.gazeY = clamp(lerp(p.gazeY, -0.46, gw * 0.65), -1, 1);
       }
+      const petCurve = this.petSmooth * this.petSmooth * (3 - 2 * this.petSmooth);
+      p.squint = clamp(Math.max(petCurve, this.spinEyeSquint || 0), 0, 1);
+      if (this.spinBridgeMix > 0.001 && this.rigState === 'idle') {
+        const bm = clamp(this.spinBridgeMix, 0, 1);
+        const recenter = 1 - bm * 0.88;
+        p.yaw *= recenter;
+        p.pitch *= recenter;
+        p.bodyYaw *= recenter;
+        p.headRot *= recenter;
+        const armOpen = this.spinPhase === 'enter' ? 9.0 : 7.5;
+        p.upperL = clamp(p.upperL + armOpen * bm, -14, 28);
+        p.upperR = clamp(p.upperR - armOpen * bm, -28, 14);
+      }
+      if (p.squint > 0.005) {
+        const suppress = clamp((p.squint - 0.18) / 0.44, 0, 1);
+        p.blink *= 1 - suppress * suppress * (3 - 2 * suppress);
+        p.gazeY = lerp(p.gazeY, 0.14, p.squint * 0.5);
+      }
       if (this.manualBlinkT >= 0) {
         const u = this.manualBlinkT / 0.24;
         const b = Math.sin(u * Math.PI);
         p.blink = Math.max(p.blink, clamp(b * b * 1.15, 0, 1));
-      }
-      if (this.petHappiness > 0.05) {
-        p.blink = Math.max(p.blink, clamp(this.petHappiness * 0.86, 0, 0.86));
       }
       if (this.logicalPose === 'error') {
         p.showQuestion = false;
@@ -700,6 +1228,7 @@
 
     render() {
       if (!this.renderer) return;
+      if (this.rigState === 'spin' && this.renderSpinFast()) return;
       const pose = this.composePose();
       // 1. Render cleanly at 2.5x supersampled resolution with airy AO shading, subtle periodic Gemini gleam & crisp rim outline
       const isCelebrate = this.rigState === 'happy' || this.rigState === 'spin';
@@ -720,28 +1249,24 @@
         unmirrorText: this.mirrorFlag === -1
       });
 
-      // 2. Progressive high-quality downsample (`renderSize -> midSize -> pixelSize`) + clamped crispness pass
+      // 2. Progressive mipmap downsample; run CPU CAS sharpen on isolated scratch canvas only outside fast motion
       const out = this.ctx;
+      const px = this.pixelSize;
+      const fastMotion = Math.hypot(this.localVx, this.localVy) > 220;
       out.save();
-      out.clearRect(0, 0, this.pixelSize, this.pixelSize);
-      out.imageSmoothingEnabled = true;
-      out.imageSmoothingQuality = 'high';
-      if (this.renderSize > this.pixelSize * 1.45 && this.midBuf.width > this.pixelSize) {
-        const mc = this.midCtx;
-        mc.clearRect(0, 0, this.midBuf.width, this.midBuf.height);
-        mc.imageSmoothingEnabled = true;
-        mc.imageSmoothingQuality = 'high';
-        mc.drawImage(this.ssBuf, 0, 0, this.renderSize, this.renderSize, 0, 0, this.midBuf.width, this.midBuf.height);
-        out.drawImage(this.midBuf, 0, 0, this.midBuf.width, this.midBuf.height, 0, 0, this.pixelSize, this.pixelSize);
+      if (fastMotion) {
+        this.downsampleTo(out, px, px);
       } else {
-        out.drawImage(this.ssBuf, 0, 0, this.renderSize, this.renderSize, 0, 0, this.pixelSize, this.pixelSize);
+        this.downsampleTo(this.sharpCtx, px, px);
+        const sharpAmt = px <= 320 ? 0.46 : (px <= 480 ? 0.30 : 0.18);
+        this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
+        out.clearRect(0, 0, px, px);
+        out.drawImage(this.sharpBuf, 0, 0);
       }
 
-      const sharpAmt = this.pixelSize <= 320 ? 0.46 : (this.pixelSize <= 480 ? 0.30 : 0.18);
-      this.applyClampedSharpen(out, this.pixelSize, this.pixelSize, sharpAmt);
-
-      if (this.fadeAlpha > 0.02) {
-        out.globalAlpha = this.fadeAlpha * this.fadeAlpha;
+      if (this.fadeAlpha > 0.01) {
+        const fa = this.fadeAlpha;
+        out.globalAlpha = fa * fa * (3 - 2 * fa);
         out.drawImage(this.fadeBuf, 0, 0);
       }
       out.restore();

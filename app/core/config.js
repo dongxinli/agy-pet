@@ -41,7 +41,7 @@ const DEFAULT_SETTINGS = {
 
 const BUILTIN_ACTIONS = [
   { id: 'idle', label: '乖巧待机', durationMs: 4200 },
-  { id: 'spin', label: '转圈圈', durationMs: 3760 },
+  { id: 'spin', label: '转圈圈', durationMs: 3060 },
   { id: 'thinking', label: '摸下巴思考', durationMs: 5200 },
   { id: 'done', label: '举手欢呼', durationMs: 5000 },
   { id: 'sleep', label: '吹泡打盹', durationMs: 8500 }

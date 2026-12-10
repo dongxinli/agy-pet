@@ -580,14 +580,13 @@
       if (now >= idleSpinUntil) {
         idleSpinUntil = 0;
         nextIdleSpinAt = now + 28000 + Math.random() * 20000;
-        // Inject soft trailing spring settle as the twirl finishes back into idle
-        rigEngine.addImpulse(190, 120, getMirrorFlag());
+        // live-rig-engine finishes the active turn to 0.0 deg and injects settle momentum smoothly
         syncPoseDisplay();
       }
       return;
     }
     if (now < nextIdleSpinAt) return;
-    idleSpinUntil = now + 1890;
+    idleSpinUntil = now + 1460;
     syncPoseDisplay();
   }
 
@@ -660,6 +659,15 @@
       }
     }
 
+    const hasSling = Boolean(drag.dragging && drag.sling);
+    if (!hasSling && particles.length === 0) {
+      if (fxHasContent) {
+        fxCtx.clearRect(0, 0, w, h);
+        fxHasContent = false;
+      }
+      return;
+    }
+    fxHasContent = true;
     fxCtx.clearRect(0, 0, w, h);
 
     if (drag.dragging && drag.sling) {
@@ -742,9 +750,27 @@
     }
   }
 
+  let fxHasContent = false;
+  let lastAuraTransform = '';
+  let lastAuraOpacity = '';
   let lastNow = performance.now();
   function frame(now) {
-    const dt = Math.min((now - lastNow) / 1000, P.CONSTANTS.MAX_STEP_DT);
+    requestAnimationFrame(frame);
+    const activePose = currentEffectivePose();
+    const highFps =
+      drag.dragging ||
+      Boolean(throwState) ||
+      Boolean(wanderState) ||
+      activePose === 'spin' ||
+      activePose === 'done' ||
+      (activePack.kind === 'live-rig' && rigEngine.needsHighFps());
+    // Cap redraw cadence on high-refresh displays (e.g. 220/240 Hz): 120 fps during dense GPU-baked spin
+    // (including its graceful 0.0-deg wrap-up), 60 fps active, 30 fps calm idle.
+    const isSpinRendering = activePose === 'spin' || (activePack.kind === 'live-rig' && rigEngine.rigState === 'spin');
+    const minIntervalMs = isSpinRendering ? 7.8 : (highFps ? 15.6 : 32.0);
+    const elapsedMs = now - lastNow;
+    if (elapsedMs < minIntervalMs) return;
+    const dt = Math.min(elapsedMs / 1000, P.CONSTANTS.MAX_STEP_DT);
     lastNow = now;
     const nowSec = now / 1000;
 
@@ -903,11 +929,18 @@
       rigEngine.render();
     }
 
-    hoverAura.style.transform = `translateX(-50%) scale(${(1 - floatY * 0.02).toFixed(3)})`;
-    hoverAura.style.opacity = drag.dragging || throwState ? '0.16' : '0.88';
+    const nextAuraTransform = `translateX(-50%) scale(${(1 - floatY * 0.02).toFixed(3)})`;
+    const nextAuraOpacity = drag.dragging || throwState ? '0.16' : '0.88';
+    if (nextAuraTransform !== lastAuraTransform) {
+      lastAuraTransform = nextAuraTransform;
+      hoverAura.style.transform = nextAuraTransform;
+    }
+    if (nextAuraOpacity !== lastAuraOpacity) {
+      lastAuraOpacity = nextAuraOpacity;
+      hoverAura.style.opacity = nextAuraOpacity;
+    }
 
     updateParticlesAndDraw(dt, nowSec, pose);
-    requestAnimationFrame(frame);
   }
 
   window.agyPet.onInit((data) => {
@@ -986,7 +1019,7 @@
       wanderState = null;
       idleSpinUntil = 0;
       targetPose = data.pose;
-      triggerSquash(0.84);
+      if (data.pose !== 'spin') triggerSquash(0.84);
       syncPoseDisplay(true);
     }
   });

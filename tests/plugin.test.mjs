@@ -125,7 +125,7 @@ test('builtin v7 complete-layer live-rig pack loads all 4 native states, unique 
   }
   assert.ok(pack.rig.propUrls?.prop_bubble?.startsWith('file://'));
   assert.ok(pack.rig.propUrls?.prop_question?.startsWith('file://'));
-  assert.equal(pack.rig.spinUrls?.length, 7);
+  assert.equal(pack.rig.spinUrls?.length, 64);
   for (const url of pack.rig.spinUrls) {
     assert.ok(url && url.startsWith('file://'), `missing spin frame URL: ${url}`);
   }

@@ -152,6 +152,8 @@
       posePitch: null,
       spinFrameIdx: -1,
       spinFrameSub: 0,
+      spinSlotPos: -1,
+      spinTurnFrac: -1,
       spinSwirl: 0,
       spinAngle: 0,
       torsoRot: 0,
@@ -194,6 +196,7 @@
       gazeX: 0,
       gazeY: 0,
       blink: 0,
+      squint: 0,
       showSparkles: false,
       showQuestion: false,
       questionBobY: 0,
@@ -334,71 +337,127 @@
     }
 
     if (sid === 'spin') {
-      // Phase 1: Native layered 'happy' skeleton wind-up crouch with slight rightward counter-twist
-      if (u < 0.16) {
-        const k = Math.sin((u / 0.16) * Math.PI * 0.88);
-        p.pelvisY = k * 13.0;
-        p.scaleY = 1 - k * 0.075;
-        p.scaleX = 1 + k * 0.066;
-        p.poseYaw = 0.62 * k;
-        p.posePitch = 0.14 * k;
-        p.torsoRot = 3.4 * k;
-        p.headRot = 5.0 * k;
-        p.upperL = -9.0 * k;
-        p.upperR = 9.0 * k;
-        p.hairSwingMid = 9.5 * k;
-        p.hairSwingTip = 17.0 * k;
-        p.skirtSwing = 10.5 * k;
-        p.skirtFlare = 0.025 * k;
+      // Phase 1: Soft counter-twist crouch (u: 0 -> 0.072) whipping smoothly leftward into takeoff (0.072 -> 0.12)
+      if (u < 0.12) {
+        if (u < 0.072) {
+          const k = smoothstep(0.0, 0.072, u);
+          p.pelvisY = k * 11.5;
+          p.scaleY = 1 - k * 0.060;
+          p.scaleX = 1 + k * 0.052;
+          p.poseYaw = 0.48 * k;
+          p.posePitch = 0.11 * k;
+          p.torsoRot = 2.8 * k;
+          p.headRot = 4.0 * k;
+          p.upperL = -7.5 * k;
+          p.upperR = 7.5 * k;
+          p.hairSwingMid = -6.5 * k;
+          p.hairSwingTip = -12.0 * k;
+          p.skirtSwing = -7.5 * k;
+          p.skirtFlare = 0.022 * k;
+        } else {
+          const k = smoothstep(0.072, 0.12, u);
+          p.pelvisY = lerp(11.5, 0.0, k);
+          p.scaleY = lerp(0.940, 1.014, k);
+          p.scaleX = lerp(1.052, 0.988, k);
+          p.poseYaw = lerp(0.48, -0.44, k);
+          p.posePitch = lerp(0.11, -0.03, k);
+          p.torsoRot = lerp(2.8, -2.8, k);
+          p.headRot = lerp(4.0, -3.8, k);
+          p.upperL = lerp(-7.5, -24.0, k);
+          p.foreL = -9.0 * k;
+          p.upperR = lerp(7.5, 24.0, k);
+          p.foreR = 9.0 * k;
+          p.hairSwingMid = lerp(-6.5, 11.0, k);
+          p.hairSwingTip = lerp(-12.0, 20.0, k);
+          p.skirtSwing = lerp(-7.5, 12.0, k);
+          p.skirtFlare = lerp(0.022, 0.058, k);
+          p.skirtFlip = k * 13.0;
+          p.showSparkles = k > 0.45;
+        }
         return p;
       }
-      // Phase 2: Full 360-degree airborne turnaround cycling the 7 hand-drawn volumetric angles (45..315 deg)
-      // while driving continuous 60fps parabolic hop, body lean, centrifugal ribbon sway & swirling star trails
-      if (u < 0.80) {
-        const k = (u - 0.16) / 0.64;
-        const eased = lerp(k, k * k * (3 - 2 * k), 0.42);
-        const fPos = clamp(eased * 7.0, 0, 6.9999);
-        const idx = Math.floor(fPos);
-        const sub = fPos - idx;
+      // Phase 2: Adaptive N-frame (16-way @ 22.5 deg) continuous airborne 360-degree turnaround
+      if (u < 0.86) {
+        const k = (u - 0.12) / 0.74;
+        const eased = lerp(k, k * k * (3 - 2 * k), 0.30);
         const air = Math.sin(k * Math.PI);
-        const bell = Math.pow(air, 0.72);
+        const bell = Math.pow(air, 0.78);
         p.feetPinned = false;
-        p.spinFrameIdx = idx;
-        p.spinFrameSub = sub;
+        p.spinTurnFrac = eased;
         p.spinAngle = eased * TAU;
         p.spinSwirl = bell;
-        p.pelvisY = -Math.pow(air, 0.70) * 32.0;
-        p.scaleY = 1 + air * 0.032 - (1 - air) * 0.015;
-        p.scaleX = 1 - air * 0.016 + (1 - air) * 0.012;
-        p.torsoRot = -Math.sin(k * TAU) * 2.4;
+        p.pelvisY = -Math.pow(air, 0.72) * 29.0;
+        p.scaleY = lerp(1.014, 1.0, Math.min(k, 1 - k) * 4.5) + air * 0.022 - (1 - air) * 0.006;
+        p.scaleX = lerp(0.988, 1.0, Math.min(k, 1 - k) * 4.5) - air * 0.012 + (1 - air) * 0.005;
+        p.torsoRot = eased <= 0.11
+          ? lerp(-2.8, -1.8, smoothstep(0.0, 0.11, eased))
+          : (eased >= 0.89 ? lerp(1.9, 1.4, smoothstep(0.89, 1.0, eased)) : -Math.sin(k * TAU) * 1.9);
+        if (eased < 0.12) {
+          const outT = smoothstep(0.0, 0.085, eased);
+          p.poseYaw = lerp(-0.44, -0.78, outT);
+          p.posePitch = -0.03;
+          p.headRot = lerp(-3.8, -5.2, outT);
+          p.upperL = lerp(-24.0, -32.0, outT);
+          p.foreL = lerp(-9.0, -13.0, outT);
+          p.upperR = lerp(24.0, 32.0, outT);
+          p.foreR = lerp(9.0, 13.0, outT);
+          p.hairSwingMid = lerp(11.0, 16.0, outT);
+          p.hairSwingTip = lerp(20.0, 29.0, outT);
+          p.hairFlare = 0.038;
+          p.skirtSwing = lerp(12.0, 17.0, outT);
+          p.skirtFlare = lerp(0.058, 0.090, outT);
+          p.skirtFlip = lerp(13.0, 20.0, outT);
+        } else if (eased > 0.88) {
+          const inT = smoothstep(0.915, 1.0, eased);
+          p.poseYaw = lerp(0.68, 0.22, inT);
+          p.posePitch = lerp(-0.03, 0.02, inT);
+          p.headRot = lerp(4.4, 1.8, inT);
+          p.upperL = lerp(-32.0, -18.0, inT);
+          p.foreL = lerp(-13.0, -6.0, inT);
+          p.upperR = lerp(32.0, 18.0, inT);
+          p.foreR = lerp(13.0, 6.0, inT);
+          p.hairSwingMid = lerp(16.0, 12.0, inT);
+          p.hairSwingTip = lerp(28.0, 22.0, inT);
+          p.hairFlare = lerp(0.052, 0.038, inT);
+          p.skirtSwing = lerp(17.0, 13.0, inT);
+          p.skirtFlare = lerp(0.096, 0.076, inT);
+          p.skirtFlip = lerp(21.0, 16.0, inT);
+          p.laceWaveAmp = 5.4;
+          p.laceWavePhase = eased * TAU * 2.0;
+        }
         p.showSparkles = true;
         return p;
       }
-      // Phase 3: Seamless landing back onto the full 17-DOF native 'happy' skeleton with trailing hair & lace recoil
-      const k = (u - 0.80) / 0.20;
-      const land = Math.sin(clamp(k / 0.56, 0, 1) * Math.PI);
-      const tail = 1 - smoothstep(0.0, 1.0, k);
-      p.pelvisY = land * 12.0;
-      p.scaleY = 1 - land * 0.074;
-      p.scaleX = 1 + land * 0.064;
-      p.poseYaw = lerp(-0.48, 0.20, smoothstep(0, 1, k));
-      p.posePitch = land * 0.10;
-      p.torsoRot = -tail * 4.2;
-      p.headRot = -tail * 6.0;
-      p.hairSwingMid = -tail * 15.0;
-      p.hairSwingTip = -tail * 28.0;
-      p.hairFlare = tail * 0.048;
-      p.hairLift = land * 7.5;
-      p.skirtSwing = -tail * 15.5;
-      p.skirtFlare = tail * 0.095 + land * 0.034;
-      p.skirtFlip = tail * 22.0 + land * 10.0;
-      p.laceWaveAmp = 1.4 + tail * 7.2;
-      p.laceWavePhase = TAU * 2.0 + k * 5.0;
-      p.showPetticoatHint = clamp((p.skirtFlip - 10.0) / 26.0, 0, 0.65);
-      p.ahogeBase = -tail * 10.0;
-      p.ahogeTip = -tail * 16.5;
-      p.spinSwirl = tail * 0.35;
-      p.spinAngle = TAU + k * 0.8;
+      // Phase 3: C1-continuous cushioned landing returning cleanly to neutral (0 deg) for seamless repeat or exit
+      const k = (u - 0.86) / 0.14;
+      const land = Math.sin(k * Math.PI);
+      const easeOut = smoothstep(0.0, 1.0, k);
+      const tail = 1 - easeOut;
+      p.pelvisY = land * 10.0;
+      p.scaleY = 1 - land * 0.056;
+      p.scaleX = 1 + land * 0.048;
+      p.poseYaw = (0.22 * tail) - Math.sin(k * Math.PI) * 0.10 * easeOut;
+      p.posePitch = lerp(0.02, 0.0, easeOut) + land * 0.06;
+      p.torsoRot = 1.4 * tail - Math.sin(k * Math.PI) * 1.2 * easeOut;
+      p.headRot = 1.8 * tail - Math.sin(k * Math.PI) * 1.7 * easeOut;
+      p.upperL = -18.0 * tail;
+      p.foreL = -6.0 * tail;
+      p.upperR = 18.0 * tail;
+      p.foreR = 6.0 * tail;
+      p.hairSwingMid = 12.0 * tail;
+      p.hairSwingTip = 22.0 * tail;
+      p.hairFlare = 0.038 * tail;
+      p.hairLift = land * 5.5;
+      p.skirtSwing = 13.0 * tail;
+      p.skirtFlare = 0.076 * tail + land * 0.024;
+      p.skirtFlip = 16.0 * tail + land * 7.0;
+      p.laceWaveAmp = tail * 5.4;
+      p.laceWavePhase = TAU * 2.0 + k * 3.5;
+      p.showPetticoatHint = clamp((p.skirtFlip - 10.0) / 26.0, 0, 0.52);
+      p.ahogeBase = 7.0 * tail;
+      p.ahogeTip = 11.5 * tail;
+      p.spinSwirl = tail * 0.26;
+      p.spinAngle = TAU + k * 0.50;
       p.showSparkles = tail > 0.25;
       return p;
     }
@@ -439,6 +498,7 @@
     return p;
   }
 
+  const CPU_CTX = undefined;
   class AgyRigV6Renderer {
     constructor(bundle, loadedImages, loadedProps, loadedSpinFrames = []) {
       this.spec = bundle.spec;
@@ -449,11 +509,11 @@
       this.eyeBuf = document.createElement('canvas');
       this.eyeBuf.width = 200;
       this.eyeBuf.height = 180;
-      this.eyeCtx = this.eyeBuf.getContext('2d');
+      this.eyeCtx = this.eyeBuf.getContext('2d', CPU_CTX);
       this.skirtBuf = document.createElement('canvas');
       this.skirtBuf.width = 760;
       this.skirtBuf.height = 480;
-      this.skirtCtx = this.skirtBuf.getContext('2d');
+      this.skirtCtx = this.skirtBuf.getContext('2d', CPU_CTX);
     }
 
     drawPart(ctx, sImgs, sParts, name) {
@@ -493,7 +553,7 @@
       return { rows, sh, m, slices };
     }
 
-    drawSpinTurnFrame(ctx, im, m, p, queueGem, gemGlow) {
+    drawSpinTurnFrame(ctx, im, m, p, queueGem, gemGlow, drift = 0, turnSquash = 1) {
       if (!im || !m) return;
       const natW = im.naturalWidth || im.width || m.w;
       const natH = im.naturalHeight || im.height || m.h;
@@ -503,8 +563,6 @@
       const anchorY = m.y + m.h * 0.34;
       const spanY = Math.max(1, m.y + m.h - anchorY);
       const cx = m.pivotX || 512;
-      const sub = (p.spinFrameSub || 0) - 0.5;
-      const trailSign = m.deg < 180 ? 1 : (m.deg > 180 ? -1 : 0);
       const bell = p.spinSwirl || 0;
       const ang = p.spinAngle || 0;
 
@@ -512,11 +570,12 @@
       for (let i = 0; i <= slices; i += 1) {
         const wy = m.y + i * dstStep;
         const t = clamp((wy - anchorY) / spanY, 0, 1);
-        const wt = Math.pow(t, 1.55);
+        const wt = Math.pow(t, 1.5);
         const isHem = smoothstep(0.62, 0.96, t);
-        const dx = trailSign * sub * 11.0 * wt + Math.sin(ang * 2.4 - t * 2.2) * 3.4 * wt * bell;
-        const dy = -bell * (4.5 * wt + 4.0 * isHem) * (0.65 + 0.35 * Math.cos(ang * 2.0));
-        const scaleX = 1.0 + bell * (0.022 * wt + 0.028 * isHem);
+        // Strictly continuous angle-driven wave + monotonic cross-warp inertia (no per-frame sawtooth snap-back)
+        const dx = drift * (1.0 - 0.36 * wt) + Math.sin(ang * 2.0 - t * 2.1) * 3.6 * wt * bell;
+        const dy = -bell * (4.0 * wt + 3.4 * isHem) * (0.68 + 0.32 * Math.cos(ang * 2.0));
+        const scaleX = turnSquash * (1.0 + bell * (0.020 * wt + 0.024 * isHem));
         rows[i] = { dx, dy, scaleX };
       }
 
@@ -539,8 +598,11 @@
         ctx.drawImage(im, 0, sy, natW, srcH, 0, 0, m.w, dstStep);
         ctx.restore();
       }
-      if (Array.isArray(m.clip) && m.clip.length === 2 && gemGlow > 0.02) {
-        queueGem(m.clip[0], m.clip[1], m.deg === 315 ? 30.0 : 40.0, 0.0, gemGlow * (m.deg === 315 ? 0.82 : 1.02), m.deg === 45 ? 0.06 : 0.0);
+      if (Array.isArray(m.clip) && m.clip.length === 2 && gemGlow > 0.08) {
+        const gx = cx + (m.clip[0] - cx) * turnSquash + drift;
+        const cSize = (m.deg >= 300 || m.deg <= 30) ? 33.0 : 39.0;
+        const cInt = (m.deg >= 300 || m.deg <= 30) ? 0.88 : 1.02;
+        queueGem(gx, m.clip[1], cSize, 0.0, gemGlow * cInt, m.deg <= 70 ? 0.05 : 0.0);
       }
       ctx.restore();
     }
@@ -602,7 +664,7 @@
       const lh = Math.ceil(vMax - vMin + pad * 2);
       if (!this.armBuf) {
         this.armBuf = document.createElement('canvas');
-        this.armCtx = this.armBuf.getContext('2d');
+        this.armCtx = this.armBuf.getContext('2d', CPU_CTX);
       }
       if (this.armBuf.width < lw) this.armBuf.width = lw;
       if (this.armBuf.height < lh) this.armBuf.height = lh;
@@ -643,7 +705,7 @@
       ctx.restore();
     }
 
-    drawEyeContinuous(ctx, sImgs, sParts, tag, em, gazeX, gazeY, blink) {
+    drawEyeContinuous(ctx, sImgs, sParts, tag, em, gazeX, gazeY, blink, squint = 0) {
       const scImg = sImgs[`eye_sclera_${tag}`];
       const scM = sParts[`eye_sclera_${tag}`];
       const irImg = sImgs[`eye_iris_${tag}`];
@@ -655,11 +717,69 @@
       const midX = (em.openX0 + em.openX1) * 0.5;
       const halfW = (em.openX1 - em.openX0) * 0.5;
       const bPow = Math.pow(clamp(blink, 0, 1), 0.85);
-      const curEdgeY = lerp(em.lidTopY + 8.0, em.closeY - 2.0, bPow);
-      const arch = lerp(-12.5, 8.8, smoothstep(0.0, 1.0, bPow));
-      const curMidY = curEdgeY + arch;
+      const q = smoothstep(0.0, 1.0, clamp(squint, 0, 1));
+      const closeAmt = clamp(Math.max(bPow, q), 0, 1);
 
-      if (blink < 0.96) {
+      // Blend smoothly between downward blink arc and gentle upward happy-crescent headpat squint
+      const squintShare = (bPow + q) > 1e-4 ? clamp((q * 1.18) / (bPow + q * 1.18), 0, 1) : 0;
+      const openEdgeY = em.lidTopY + 8.0;
+      const blinkEdgeY = lerp(openEdgeY, em.closeY - 2.0, bPow);
+      const squintEdgeY = lerp(openEdgeY, em.center[1] + 5.5, q);
+      const curEdgeY = lerp(blinkEdgeY, squintEdgeY, squintShare);
+
+      const blinkArch = lerp(-12.5, 8.8, smoothstep(0.0, 1.0, bPow));
+      const squintArch = lerp(-12.5, -17.5, q);
+      const arch = lerp(blinkArch, squintArch, squintShare);
+
+      // Lower eyelid rises softly from the smiling cheek during petting so the eye narrows happily from both sides
+      const botEdgeY = lerp(em.lidBotY + 12.0, em.center[1] + 6.5, q);
+      const botArch = lerp(4.0, -14.0, q);
+      const apertureCenter = (botEdgeY + botArch) - (curEdgeY + arch);
+
+      const x0 = em.openX0 - (em.side < 0 ? 4.0 : 1.0);
+      const x1 = em.openX1 + (em.side > 0 ? 4.0 : 1.0);
+      const extL = em.openX0 - 16.0;
+      const extR = em.openX1 + 16.0;
+      const extScale = Math.pow((extR - extL) / Math.max(1, x1 - x0), 2);
+
+      // Softly mask the painted lower-lash hint exposed when the smiling cheek rises during headpat squint
+      if (q > 0.14) {
+        const maskAlpha = smoothstep(0.14, 0.58, q) * 0.94;
+        const innerX = em.side < 0 ? em.openX1 + 2 : em.openX0 - 2;
+        const outerX = em.side < 0 ? em.openX0 - 4 : em.openX1 + 4;
+        const my = em.lidBotY + 1.8;
+        ctx.save();
+        ctx.globalAlpha *= maskAlpha;
+        const sg = ctx.createLinearGradient(innerX, my, outerX, my);
+        sg.addColorStop(0, 'rgb(255, 229, 217)');
+        sg.addColorStop(0.55, 'rgb(255, 215, 199)');
+        sg.addColorStop(1, 'rgb(255, 208, 192)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.ellipse(midX, my, halfW * 0.78, 7.2, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Soft warm cheek blush bloom beneath the squinted eye when being petted
+      if (q > 0.01) {
+        const bx = midX + em.side * 12.0;
+        const by = em.lidBotY + 18.0 - q * 3.5;
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.scale(1.38, 0.72);
+        const bg = ctx.createRadialGradient(0, 0, 2, 0, 0, halfW * 0.76);
+        bg.addColorStop(0, `rgba(255, 138, 166, ${(0.24 * q).toFixed(3)})`);
+        bg.addColorStop(0.6, `rgba(255, 160, 184, ${(0.10 * q).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(255, 168, 190, 0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(0, 0, halfW * 0.76, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (bPow < 0.96 && apertureCenter > 1.2) {
         const tw = scM.w + 12;
         const th = scM.h + 12;
         if (this.eyeBuf.width < tw) this.eyeBuf.width = tw;
@@ -671,21 +791,32 @@
         const ty0 = scM.y - 6;
         tc.drawImage(scImg, scM.x - tx0, scM.y - ty0);
         tc.globalCompositeOperation = 'source-atop';
-        tc.drawImage(irImg, irM.x - tx0 + clamp(gazeX, -1.1, 1.1) * em.maxShiftX, irM.y - ty0 + clamp(gazeY, -1.1, 1.1) * em.maxShiftY);
-        const gr = tc.createLinearGradient(0, 4, 0, 26);
-        gr.addColorStop(0, 'rgba(92, 68, 142, 0.24)');
+        tc.drawImage(
+          irImg,
+          irM.x - tx0 + clamp(gazeX, -1.1, 1.1) * em.maxShiftX,
+          irM.y - ty0 + clamp(gazeY, -1.1, 1.1) * em.maxShiftY - q * 2.5
+        );
+        const gr = tc.createLinearGradient(0, 4, 0, 28 + q * 8);
+        gr.addColorStop(0, `rgba(92, 68, 142, ${(0.24 + q * 0.08).toFixed(3)})`);
         gr.addColorStop(1, 'rgba(92, 68, 142, 0)');
         tc.fillStyle = gr;
-        tc.fillRect(0, 0, tw, 30);
+        tc.fillRect(0, 0, tw, 36);
         tc.globalCompositeOperation = 'source-over';
 
         ctx.save();
-        if (blink > 0.01) {
+        if (closeAmt > 0.005) {
+          // Exact quadratic Bezier control point (edgeY + 2 * arch) matches the lash parabola at every x with zero gap
+          const topCtrlY = curEdgeY + 2.0 * arch * Math.min(1.22, 0.5 + 0.5 * extScale);
+          const botCtrlY = botEdgeY + 2.0 * botArch * Math.min(1.18, 0.5 + 0.5 * extScale);
           ctx.beginPath();
-          ctx.moveTo(em.openX0 - 16, curEdgeY);
-          ctx.quadraticCurveTo(midX, curMidY + arch * 0.55, em.openX1 + 16, curEdgeY);
-          ctx.lineTo(em.openX1 + 16, em.lidBotY + 14);
-          ctx.lineTo(em.openX0 - 16, em.lidBotY + 14);
+          ctx.moveTo(extL, curEdgeY);
+          ctx.quadraticCurveTo(midX, topCtrlY, extR, curEdgeY);
+          ctx.lineTo(extR, botEdgeY);
+          if (q > 0.005) {
+            ctx.quadraticCurveTo(midX, botCtrlY, extL, botEdgeY);
+          } else {
+            ctx.lineTo(extL, em.lidBotY + 14);
+          }
           ctx.closePath();
           ctx.clip();
         }
@@ -693,19 +824,25 @@
         ctx.restore();
       }
 
-      if (laImg && laM && blink < 0.28) {
+      // Track the native painted upper lash downward along the moving lid as it hand-offs smoothly to the vector arc
+      if (laImg && laM && closeAmt < 0.56) {
+        const lashFade = 1 - smoothstep(0.06, 0.52, closeAmt);
+        const pivotY = laM.y + laM.h * 0.42;
+        const dy = (curEdgeY - openEdgeY) * 0.86 + (arch - (-12.5)) * 0.28;
+        const sy = lerp(1.0, 0.48, smoothstep(0.0, 0.52, closeAmt));
         ctx.save();
-        ctx.globalAlpha *= (1 - smoothstep(0.01, 0.26, blink));
+        ctx.globalAlpha *= lashFade;
+        ctx.translate(midX, pivotY + dy);
+        ctx.scale(1.0, sy);
+        ctx.translate(-midX, -pivotY);
         ctx.drawImage(laImg, laM.x, laM.y, laM.w, laM.h);
         ctx.restore();
       }
 
-      if (blink > 0.01) {
+      if (closeAmt > 0.02) {
         const [lr, lg, lb] = em.lashColor || [78, 38, 62];
-        const alpha = smoothstep(0.01, 0.20, blink);
-        const x0 = em.openX0 - (em.side < 0 ? 4.0 : 1.0);
-        const x1 = em.openX1 + (em.side > 0 ? 4.0 : 1.0);
-        const thick = lerp(5.4, 6.2, bPow);
+        const alpha = smoothstep(0.02, 0.38, closeAmt);
+        const thick = lerp(6.6, lerp(6.3, 7.6, squintShare), closeAmt);
         const up = [];
         const lo = [];
         for (let k = 0; k <= 28; k += 1) {
@@ -713,9 +850,9 @@
           const u = t * 2 - 1;
           const px = lerp(x0, x1, t);
           const py = curEdgeY + (1 - u * u) * arch;
-          const env = Math.pow(Math.sin(t * Math.PI), 0.68) * (u * em.side > 0 ? 1.08 : 0.92);
+          const env = Math.pow(Math.sin(t * Math.PI), 0.64) * (u * em.side > 0 ? 1.09 : 0.92);
           up.push([px, py - thick * env * 0.92]);
-          lo.push([px, py + thick * env * 0.85]);
+          lo.push([px, py + thick * env * 0.82]);
         }
         ctx.save();
         ctx.globalAlpha *= alpha;
@@ -728,17 +865,18 @@
         ctx.fill();
         const ox = em.side < 0 ? x0 + 3 : x1 - 3;
         ctx.beginPath();
-        ctx.moveTo(ox, curEdgeY - thick * 0.32);
-        ctx.lineTo(ox + em.side * 7.5, curEdgeY - thick * 0.52);
-        ctx.lineTo(ox + em.side * 1.5, curEdgeY + thick * 0.34);
+        ctx.moveTo(ox, curEdgeY - thick * 0.30);
+        ctx.lineTo(ox + em.side * 7.6, curEdgeY - thick * (0.48 + 0.34 * squintShare));
+        ctx.lineTo(ox + em.side * 1.6, curEdgeY + thick * 0.34);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = `rgba(${Math.min(255, lr + 112)}, ${Math.min(255, lg + 96)}, ${Math.min(255, lb + 88)}, ${(0.42 * bPow).toFixed(3)})`;
+        const creaseY = curEdgeY - 11.5;
+        ctx.strokeStyle = `rgba(${Math.min(255, lr + 112)}, ${Math.min(255, lg + 96)}, ${Math.min(255, lb + 88)}, ${(0.38 * closeAmt).toFixed(3)})`;
         ctx.lineWidth = 2.0;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(midX - halfW * 0.52, curEdgeY - 11.5);
-        ctx.quadraticCurveTo(midX, curEdgeY - 11.5 + arch * 0.45, midX + halfW * 0.52, curEdgeY - 11.5);
+        ctx.moveTo(midX - halfW * 0.50, creaseY);
+        ctx.quadraticCurveTo(midX, creaseY + arch * 0.85, midX + halfW * 0.50, creaseY);
         ctx.stroke();
         ctx.restore();
       }
@@ -1193,9 +1331,9 @@
       if (useOutline) {
         if (!this.bodyComp) {
           this.bodyComp = document.createElement('canvas');
-          this.bodyCompCtx = this.bodyComp.getContext('2d');
+          this.bodyCompCtx = this.bodyComp.getContext('2d', CPU_CTX);
           this.rimBuf = document.createElement('canvas');
-          this.rimCtx = this.rimBuf.getContext('2d');
+          this.rimCtx = this.rimBuf.getContext('2d', CPU_CTX);
         }
         if (this.bodyComp.width !== ctxSize || this.bodyComp.height !== ctxSize) {
           this.bodyComp.width = ctxSize;
@@ -1206,7 +1344,7 @@
         ctx = this.bodyCompCtx;
         ctx.save();
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
+        ctx.imageSmoothingQuality = 'medium';
         ctx.clearRect(0, 0, ctxSize, ctxSize);
       }
       ctx.scale(scale, scale);
@@ -1349,14 +1487,14 @@
             this.hairBuf = document.createElement('canvas');
             this.hairBuf.width = 960;
             this.hairBuf.height = 860;
-            this.hairCtx = this.hairBuf.getContext('2d');
+            this.hairCtx = this.hairBuf.getContext('2d', CPU_CTX);
           }
           const hc = this.hairCtx;
           const bx = 32;
           const by = 140;
           hc.globalCompositeOperation = 'source-over';
           hc.imageSmoothingEnabled = true;
-          hc.imageSmoothingQuality = 'high';
+          hc.imageSmoothingQuality = 'medium';
           hc.clearRect(0, 0, 960, 860);
           hc.save();
           hc.translate(-bx, -by);
@@ -1378,11 +1516,7 @@
         return info;
       };
 
-      if (activeSpinImg && activeSpinMeta && !soloLayer) {
-        enterPelvis(() => {
-          this.drawSpinTurnFrame(ctx, activeSpinImg, activeSpinMeta, p, queueGem, gemGlow);
-        });
-      } else {
+      const renderSkeletonBody = () => {
       if (!soloLayer || soloLayer === 'hair_back') {
         enterPelvis(() => enterTorso(() => enterHead(() => {
           const info = drawBackHairCurtain();
@@ -1480,11 +1614,11 @@
                 this.faceBuf = document.createElement('canvas');
                 this.faceBuf.width = 620;
                 this.faceBuf.height = 560;
-                this.faceCtx = this.faceBuf.getContext('2d');
+                this.faceCtx = this.faceBuf.getContext('2d', CPU_CTX);
                 this.bangShadBuf = document.createElement('canvas');
                 this.bangShadBuf.width = 620;
                 this.bangShadBuf.height = 560;
-                this.bangShadCtx = this.bangShadBuf.getContext('2d');
+                this.bangShadCtx = this.bangShadBuf.getContext('2d', CPU_CTX);
               }
               const fx0 = 202;
               const fy0 = 92;
@@ -1533,10 +1667,10 @@
 
             if (sm.hasEyes && sm.eyes) {
               withPivot(sm.eyes.L.center, 0, () => {
-                this.drawEyeContinuous(ctx, sImgs, sParts, 'L', sm.eyes.L, p.gazeX, p.gazeY, p.blink);
+                this.drawEyeContinuous(ctx, sImgs, sParts, 'L', sm.eyes.L, p.gazeX, p.gazeY, p.blink, p.squint || 0);
               }, featTx + Math.abs(yaw) * 2.2, featTy, clamp(1 + yaw * 0.055, 0.85, 1.06), 1);
               withPivot(sm.eyes.R.center, 0, () => {
-                this.drawEyeContinuous(ctx, sImgs, sParts, 'R', sm.eyes.R, p.gazeX, p.gazeY, p.blink);
+                this.drawEyeContinuous(ctx, sImgs, sParts, 'R', sm.eyes.R, p.gazeX, p.gazeY, p.blink, p.squint || 0);
               }, featTx - Math.abs(yaw) * 2.2, featTy, clamp(1 - yaw * 0.125, 0.83, 1.06), 1);
             }
 
@@ -1598,6 +1732,98 @@
           }
         }, true);
       });
+      };
+
+      const spinCount = !soloLayer ? Math.min(this.spinFrames.length, spinMetaList.length) : 0;
+      const spinTurnFrac = !soloLayer && Number.isFinite(p.spinTurnFrac) ? p.spinTurnFrac : -1;
+      if (spinCount >= 7 && spinTurnFrac >= 0) {
+        const totalSlots = spinCount + 1;
+        const spinSlotPos = clamp(spinTurnFrac * totalSlots, 0, totalSlots);
+        const idxA = clamp(Math.floor(spinSlotPos), 0, spinCount);
+        const idxB = idxA + 1;
+        const frac = spinSlotPos - idxA;
+        // Dense 16-way (22.5 deg) step allows a silk-smooth ~44 ms cross-bridge with virtually zero double-ghosting
+        const blend = spinCount >= 12 ? smoothstep(0.22, 0.78, frac) : smoothstep(0.32, 0.68, frac);
+        const stepRatio = 7.0 / Math.max(7.0, spinCount);
+        const drawSlot = (targetCtx, slotIdx, drift, squash, gemWeight) => {
+          const prevCtx = ctx;
+          ctx = targetCtx;
+          if (slotIdx <= 0 || slotIdx >= totalSlots) {
+            const seamY = slotIdx <= 0
+              ? 10.0 * smoothstep(0.0, 0.85, spinSlotPos)
+              : 10.0 * smoothstep(totalSlots, totalSlots - 0.85, spinSlotPos);
+            ctx.save();
+            ctx.translate(512 + drift, 540 + seamY);
+            ctx.scale(squash, 1);
+            ctx.translate(-512, -540);
+            renderSkeletonBody();
+            ctx.restore();
+          } else {
+            const si = this.spinFrames[slotIdx - 1];
+            const smItem = spinMetaList[slotIdx - 1];
+            if (si && smItem) {
+              enterPelvis(() => {
+                ctx.save();
+                ctx.translate(0, -10.0);
+                this.drawSpinTurnFrame(ctx, si, smItem, p, queueGem, gemGlow * gemWeight, drift, squash);
+                ctx.restore();
+              });
+            }
+          }
+          ctx = prevCtx;
+        };
+        const driftMax = 6.2 * stepRatio;
+        const squashMax = 0.055 * stepRatio;
+        const driftA = -driftMax * frac;
+        const driftB = driftMax * (1 - frac);
+        const squashA = 1 - squashMax * frac;
+        const squashB = 1 - squashMax * (1 - frac);
+        if (blend <= 0.01) {
+          drawSlot(ctx, idxA, driftA, squashA, 1);
+        } else if (blend >= 0.99) {
+          drawSlot(ctx, idxB, driftB, squashB, 1);
+        } else {
+          if (!this.spinBufA) {
+            this.spinBufA = document.createElement('canvas');
+            this.spinCtxA = this.spinBufA.getContext('2d', CPU_CTX);
+            this.spinBufB = document.createElement('canvas');
+            this.spinCtxB = this.spinBufB.getContext('2d', CPU_CTX);
+          }
+          if (this.spinBufA.width !== ctxSize || this.spinBufA.height !== ctxSize) {
+            this.spinBufA.width = ctxSize;
+            this.spinBufA.height = ctxSize;
+            this.spinBufB.width = ctxSize;
+            this.spinBufB.height = ctxSize;
+          }
+          const prepBuf = (bc) => {
+            bc.setTransform(1, 0, 0, 1, 0, 0);
+            bc.clearRect(0, 0, ctxSize, ctxSize);
+            bc.imageSmoothingEnabled = true;
+            bc.imageSmoothingQuality = 'high';
+            bc.scale(scale, scale);
+            bc.translate(512, baseY);
+            bc.scale(padScale, padScale);
+            bc.translate(-512, -991);
+          };
+          prepBuf(this.spinCtxA);
+          prepBuf(this.spinCtxB);
+          // Foreground flow travels monotonically right-to-left (-x) with exact continuity at frac = 0 and 1
+          drawSlot(this.spinCtxA, idxA, driftA, squashA, 1 - blend);
+          drawSlot(this.spinCtxB, idxB, driftB, squashB, blend);
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = smoothstep(1.0, 0.54, blend);
+          ctx.drawImage(this.spinBufA, 0, 0);
+          ctx.globalAlpha = blend;
+          ctx.drawImage(this.spinBufB, 0, 0);
+          ctx.restore();
+        }
+      } else if (activeSpinImg && activeSpinMeta && !soloLayer) {
+        enterPelvis(() => {
+          this.drawSpinTurnFrame(ctx, activeSpinImg, activeSpinMeta, p, queueGem, gemGlow);
+        });
+      } else {
+        renderSkeletonBody();
       }
 
       if (useOutline) {
@@ -1622,7 +1848,7 @@
         rc.fillRect(0, 0, ctxSize, ctxSize);
 
         const rad = Math.max(1.0, outlinePx * padScale * scale);
-        const dirs = 16;
+        const dirs = rad <= 1.25 ? 8 : 16;
         for (let i = 0; i < dirs; i += 1) {
           const ang = (i / dirs) * TAU;
           outCtx.drawImage(this.rimBuf, Math.cos(ang) * rad, Math.sin(ang) * rad);
@@ -1707,6 +1933,67 @@
 
       ctx.restore();
       if (showBones) for (const [p0, p1, col] of bones) this.drawBoneDiamond(outCtx, p0, p1, col);
+      outCtx.restore();
+    }
+
+    /**
+     * Pre-renders one turnaround spin sprite with the unified 16-tap outer contour onto `outCtx`
+     * so live spin playback reduces to pure GPU `drawImage` blits with zero per-frame outlining.
+     */
+    bakeSpinFrameToCanvas(outCtx, ctxSize, im, m, padScale, baseY, outlinePx, outlineColor) {
+      if (!outCtx || !im || !m) return;
+      const scale = ctxSize / this.size;
+      const useOutline = outlinePx > 0.25;
+      outCtx.save();
+      outCtx.setTransform(1, 0, 0, 1, 0, 0);
+      outCtx.clearRect(0, 0, ctxSize, ctxSize);
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
+
+      let target = outCtx;
+      if (useOutline) {
+        if (!this.bodyComp) {
+          this.bodyComp = document.createElement('canvas');
+          this.bodyCompCtx = this.bodyComp.getContext('2d', CPU_CTX);
+          this.rimBuf = document.createElement('canvas');
+          this.rimCtx = this.rimBuf.getContext('2d', CPU_CTX);
+        }
+        if (this.bodyComp.width !== ctxSize || this.bodyComp.height !== ctxSize) {
+          this.bodyComp.width = ctxSize;
+          this.bodyComp.height = ctxSize;
+          this.rimBuf.width = ctxSize;
+          this.rimBuf.height = ctxSize;
+        }
+        target = this.bodyCompCtx;
+        target.save();
+        target.setTransform(1, 0, 0, 1, 0, 0);
+        target.clearRect(0, 0, ctxSize, ctxSize);
+        target.imageSmoothingEnabled = true;
+        target.imageSmoothingQuality = 'high';
+      }
+
+      target.scale(scale, scale);
+      target.translate(512, baseY);
+      target.scale(padScale, padScale);
+      target.translate(-512, -991);
+      target.drawImage(im, m.x, m.y, m.w, m.h);
+
+      if (useOutline) {
+        target.restore();
+        const rc = this.rimCtx;
+        rc.globalCompositeOperation = 'source-over';
+        rc.clearRect(0, 0, ctxSize, ctxSize);
+        rc.drawImage(this.bodyComp, 0, 0);
+        rc.globalCompositeOperation = 'source-in';
+        rc.fillStyle = outlineColor;
+        rc.fillRect(0, 0, ctxSize, ctxSize);
+        const rad = Math.max(1.0, outlinePx * padScale * scale);
+        for (let i = 0; i < 16; i += 1) {
+          const ang = (i / 16) * TAU;
+          outCtx.drawImage(this.rimBuf, Math.cos(ang) * rad, Math.sin(ang) * rad);
+        }
+        outCtx.drawImage(this.bodyComp, 0, 0);
+      }
       outCtx.restore();
     }
   }
