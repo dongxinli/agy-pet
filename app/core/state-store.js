@@ -228,6 +228,7 @@ class StateStore {
       sound: null
     };
 
+    const projLabel = clipText(session.projectName, 22);
     if (hookEvent === 'SessionStart') {
       session.status = 'idle';
       session.phase = 'session';
@@ -238,7 +239,7 @@ class StateStore {
       this.flash = { mode: 'idle', until: now + FLASH_DURATIONS.session_start, conversationId };
       effect.bubble = {
         tone: 'info',
-        text: `${session.projectName}：新会话已就绪`,
+        text: `${projLabel}：新会话已就绪`,
         ttlMs: 3200
       };
     } else if (hookEvent === 'PreInvocation') {
@@ -262,8 +263,8 @@ class StateStore {
       effect.bubble = {
         tone: 'running',
         text: isNewTurn
-          ? `${session.projectName}：开始分析任务`
-          : `${session.projectName}：继续规划下一步`,
+          ? `${projLabel}：开始分析任务`
+          : `${projLabel}：继续规划下一步`,
         ttlMs: 12000
       };
     } else if (hookEvent === 'PostToolUse') {
@@ -284,7 +285,7 @@ class StateStore {
         this.flash = { mode: 'error', until: now + FLASH_DURATIONS.tool_error, conversationId };
         effect.bubble = {
           tone: 'error',
-          text: `${session.projectName}：工具报错 — ${toolError}`,
+          text: `${projLabel}：工具报错 — ${toolError}`,
           ttlMs: 5600
         };
       } else {
@@ -293,7 +294,7 @@ class StateStore {
         session.lastToolSummary = summary || '已完成当前步骤';
         effect.bubble = {
           tone: 'running',
-          text: `${session.projectName}：${session.lastToolSummary}`,
+          text: `${projLabel}：${session.lastToolSummary}`,
           ttlMs: 10000
         };
       }
@@ -329,7 +330,7 @@ class StateStore {
         const msg = errText || getReasonLabel(reason);
         effect.bubble = {
           tone: 'error',
-          text: `${session.projectName}：任务异常 — ${msg}`,
+          text: `${projLabel}：任务异常 — ${msg}`,
           ttlMs: 9500
         };
         if (notify) {
@@ -346,7 +347,7 @@ class StateStore {
         this.flash = { mode: 'canceled', until: now + FLASH_DURATIONS.canceled, conversationId };
         effect.bubble = {
           tone: 'muted',
-          text: `${session.projectName}：任务已取消`,
+          text: `${projLabel}：任务已取消`,
           ttlMs: 4200
         };
       } else if (!fullyIdle) {
@@ -356,7 +357,7 @@ class StateStore {
         this.flash = { mode: 'waiting_bg', until: now + FLASH_DURATIONS.waiting_bg, conversationId };
         effect.bubble = {
           tone: 'waiting',
-          text: `${session.projectName}：主回合已结束，后台任务运行中`,
+          text: `${projLabel}：主回合已结束，后台任务运行中`,
           ttlMs: 7500
         };
         if (notify) effect.sound = 'waiting';
@@ -369,7 +370,7 @@ class StateStore {
         const timeSuffix = durationText ? `（耗时 ${durationText}）` : '';
         effect.bubble = {
           tone: 'done',
-          text: `${session.projectName}：任务已完成${timeSuffix}`,
+          text: `${projLabel}：任务已完成${timeSuffix}`,
           ttlMs: 10000
         };
         if (notify) {

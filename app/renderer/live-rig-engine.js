@@ -57,7 +57,7 @@
       this.baseY = 996;
       this.floatOffsetCss = 0;
       this.mirrorFlag = 1;
-      this.outlinePx = 4.6;
+      this.outlinePx = 1.15;
       this.sharpCopy = null;
 
       // Progressive supersampling pyramid (`1024 -> 590 -> 373 -> 236`, every step < 1.75x so zero aliasing!)
@@ -79,7 +79,12 @@
       this.petHappiness = 0;
       this.petMoveAcc = 0;
       this.petCooldown = 0;
+      this.earHoldL = 0;
+      this.earHoldR = 0;
+      this.earGlanceT = 0;
+      this.earGlanceX = 0;
       this.onPettingHeart = null;
+      this.onEarInteract = null;
 
       // Short cross-state dissolve canvas (used only during 115ms state switches to prevent hard popping)
       this.fadeBuf = document.createElement('canvas');
@@ -352,6 +357,70 @@
       this.localAy = lerp(this.localAy, rawAy, filt);
     }
 
+    /**
+     * Exact normalized (u, v) ear hit zones matching each native rig (including thinking's drooped left ear
+     * and sleep's wide-splayed airplane ears, accounting for subtle resting head tilt).
+     */
+    hitTestEar(u, v) {
+      if (this.rigState === 'spin') return null;
+      const isDroopL = this.rigState === 'thinking' || this.rigState === 'sleep';
+      const isWideR = this.rigState === 'sleep';
+      const lU0 = isDroopL ? 0.18 : 0.24;
+      const lU1 = 0.415;
+      const lV0 = isDroopL ? 0.16 : 0.14;
+      const lV1 = isDroopL ? 0.375 : 0.34;
+      if (u >= lU0 && u <= lU1 && v >= lV0 && v <= lV1) return 'L';
+
+      const rU0 = 0.585;
+      const rU1 = isWideR ? 0.80 : 0.75;
+      const rV0 = isWideR ? 0.19 : 0.14;
+      const rV1 = isWideR ? 0.38 : 0.34;
+      if (u >= rU0 && u <= rU1 && v >= rV0 && v <= rV1) return 'R';
+      return null;
+    }
+
+    /** Expressive cat-ear twitch/perk on poke or brush; in `thinking`, the drooped left ear perks right up! */
+    pokeEar(side, strength = 1.0, uHint = null, vHint = null) {
+      if (side !== 'L' && side !== 'R') return false;
+      const sp = this.sp;
+      const isThinking = this.rigState === 'thinking';
+      const s = clamp(Number(strength) || 1.0, 0.5, 1.4);
+      if (side === 'L') {
+        if (isThinking) {
+          // Folded thinking left ear perks crisply upward (+deg CW) then settles softly back into a fold
+          this.earHoldL = Math.max(this.earHoldL, 1.0 * s);
+          sp.earL.v += 245 * s;
+          sp.earR.v -= 58 * s;
+          sp.headRot.v += 46 * s;
+          sp.headY.v -= 24 * s;
+          sp.ahogeTip.v += 78 * s;
+        } else {
+          this.earHoldL = Math.max(this.earHoldL, 0.65 * s);
+          sp.earL.v -= 225 * s;
+          sp.headRot.v += 34 * s;
+          sp.ahogeTip.v += 62 * s;
+        }
+        this.earGlanceX = -0.58;
+        this.earGlanceT = 0.55;
+      } else {
+        this.earHoldR = Math.max(this.earHoldR, (isThinking ? 0.85 : 0.65) * s);
+        sp.earR.v += 225 * s;
+        sp.earL.v += (isThinking ? 68 : 42) * s;
+        sp.headRot.v -= 38 * s;
+        sp.headY.v -= 18 * s;
+        sp.ahogeTip.v -= 68 * s;
+        this.earGlanceX = 0.58;
+        this.earGlanceT = 0.55;
+      }
+      if (s >= 0.95) this.triggerBlinkNow();
+      if (typeof this.onEarInteract === 'function') {
+        const eu = uHint ?? (side === 'L' ? (isThinking ? 0.27 : 0.31) : 0.68);
+        const ev = vHint ?? (side === 'L' && isThinking ? 0.25 : 0.21);
+        this.onEarInteract(side, eu, ev, s >= 0.95);
+      }
+      return true;
+    }
+
     updateCursorBrush(u, v) {
       if (u < 0 || v < 0) {
         this.brush.u = -1;
@@ -375,8 +444,8 @@
       const fx = clamp(du * 640, -140, 140);
       const fy = clamp(dv * 520, -120, 120);
 
-      // Gentle crown petting zone -> horizontal back-and-forth rubs reward cozy squinted bliss!
-      if (u >= 0.30 && u <= 0.70 && v >= 0.13 && v <= 0.34) {
+      // Gentle crown petting zone between the two cat ears -> cozy squinted bliss!
+      if (u >= 0.41 && u <= 0.59 && v >= 0.14 && v <= 0.34) {
         sp.ahogeBase.v += fx * 1.1;
         sp.ahogeTip.v += fx * 1.65;
         sp.bangsRot.v += fx * 0.22;
@@ -396,17 +465,16 @@
         return;
       }
 
-      // Left / right cat-ear flick reflex
-      if (v >= 0.08 && v <= 0.34 && u >= 0.18 && u < 0.37 && this.brush.earLCool <= 0) {
-        sp.earL.v -= 92 + Math.abs(fx) * 0.35;
-        sp.ahogeTip.v += 35;
-        this.brush.earLCool = 0.28;
+      // Left / right cat-ear flick & thinking-ear perk reflex
+      const hitEar = this.hitTestEar(u, v);
+      if (hitEar === 'L' && this.brush.earLCool <= 0) {
+        this.pokeEar('L', clamp(0.76 + Math.abs(fx) * 0.0022, 0.72, 1.0), u, v);
+        this.brush.earLCool = 0.26;
         return;
       }
-      if (v >= 0.08 && v <= 0.34 && u > 0.63 && u <= 0.82 && this.brush.earRCool <= 0) {
-        sp.earR.v += 92 + Math.abs(fx) * 0.35;
-        sp.ahogeTip.v -= 35;
-        this.brush.earRCool = 0.28;
+      if (hitEar === 'R' && this.brush.earRCool <= 0) {
+        this.pokeEar('R', clamp(0.76 + Math.abs(fx) * 0.0022, 0.72, 1.0), u, v);
+        this.brush.earRCool = 0.26;
         return;
       }
 
@@ -448,6 +516,9 @@
       if (this.brush.earLCool > 0) this.brush.earLCool = Math.max(0, this.brush.earLCool - dt);
       if (this.brush.earRCool > 0) this.brush.earRCool = Math.max(0, this.brush.earRCool - dt);
       if (this.petCooldown > 0) this.petCooldown = Math.max(0, this.petCooldown - dt);
+      if (this.earHoldL > 0) this.earHoldL = Math.max(0, this.earHoldL - dt * 1.35);
+      if (this.earHoldR > 0) this.earHoldR = Math.max(0, this.earHoldR - dt * 1.65);
+      if (this.earGlanceT > 0) this.earGlanceT = Math.max(0, this.earGlanceT - dt);
       this.petHappiness = Math.max(0, this.petHappiness - dt * 0.34);
       this.errorShake = Math.max(0, this.errorShake - dt * 1.35);
 
@@ -531,9 +602,11 @@
       // Playful springier 2-stage teardrop ahoge
       P.stepSpring1D(sp.ahogeBase, clamp(-vx * 0.014 - sp.headRot.x * 0.85, -18, 18), 11.2, 0.36, dt, -24, 24);
       P.stepSpring1D(sp.ahogeTip, sp.ahogeBase.x * 1.35, 8.6, 0.32, dt, -34, 34);
-      // Snappy responsive cat ears
-      P.stepSpring1D(sp.earL, -tEarDroop - ax * 0.0005, 16.5, 0.44, dt, -8.5, 6.5);
-      P.stepSpring1D(sp.earR, tEarDroop - ax * 0.0005, 16.5, 0.44, dt, -6.5, 8.5);
+      // Snappy plush cat ears (lower damping lets poked/brushed ears quiver naturally; thinking left ear holds a lively perk)
+      const holdTargetL = this.rigState === 'thinking' ? this.earHoldL * 14.5 : -this.earHoldL * 9.5;
+      const holdTargetR = this.earHoldR * 10.5;
+      P.stepSpring1D(sp.earL, -tEarDroop + holdTargetL - ax * 0.0005, 14.8, 0.29, dt, -17.5, 20.5);
+      P.stepSpring1D(sp.earR, tEarDroop + holdTargetR - ax * 0.0005, 14.8, 0.29, dt, -16.5, 18.5);
       // Crisp billowing Lolita bell-skirt & white lace ruffles
       P.stepSpring1D(sp.skirtSwing, tSkirtSwing, 11.8, 0.50, dt, -36, 36);
       P.stepSpring1D(sp.skirtFlare, tSkirtFlare, 12.6, 0.50, dt, -0.064, 0.175);
@@ -568,8 +641,8 @@
       p.bangsLift = clamp(base.bangsLift + sp.bangsLift.x, -3.5, 13.0);
       p.ahogeBase = clamp(base.ahogeBase + sp.ahogeBase.x, -26, 26);
       p.ahogeTip = clamp(base.ahogeTip + sp.ahogeTip.x, -38, 38);
-      p.earLRot = clamp(base.earLRot + sp.earL.x, -9.5, 7.5);
-      p.earRRot = clamp(base.earRRot + sp.earR.x, -7.5, 9.5);
+      p.earLRot = clamp(base.earLRot + sp.earL.x, -18.0, 21.0);
+      p.earRRot = clamp(base.earRRot + sp.earR.x, -17.0, 19.0);
       p.skirtSwing = clamp(base.skirtSwing + sp.skirtSwing.x, -40, 40);
       p.skirtFlare = clamp(base.skirtFlare + sp.skirtFlare.x, -0.068, 0.185);
       p.skirtFlip = clamp(base.skirtFlip + sp.skirtFlip.x, -26, 48);
@@ -606,7 +679,11 @@
         p.headRot = clamp(p.headRot + this.gazeCur.x * 2.4 * w, -18, 18);
       }
 
-      // Interactive blink (click snap) & cozy squinted bliss during crown petting
+      if (this.earGlanceT > 0.01 && (this.rigState === 'idle' || this.rigState === 'thinking')) {
+        const gw = clamp(this.earGlanceT / 0.32, 0, 1);
+        p.gazeX = clamp(lerp(p.gazeX, this.earGlanceX, gw * 0.72), -1, 1);
+        p.gazeY = clamp(lerp(p.gazeY, -0.46, gw * 0.65), -1, 1);
+      }
       if (this.manualBlinkT >= 0) {
         const u = this.manualBlinkT / 0.24;
         const b = Math.sin(u * Math.PI);
@@ -635,7 +712,7 @@
         padScale: this.padScale,
         baseY: this.baseY + floatLogY,
         outlinePx: this.outlinePx,
-        outlineColor: '#36274B',
+        outlineColor: '#5A4478',
         enableAO: true,
         timeSec: this.time,
         gemGlow,

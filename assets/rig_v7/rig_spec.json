@@ -304,70 +304,70 @@
           "y": 222,
           "w": 688,
           "h": 673,
-          "file": "layers/hair_back_089de11dea26.png"
+          "file": "layers/hair_back_5f4964e762f4.png"
         },
         "foot_L": {
           "x": 421,
           "y": 800,
           "w": 86,
           "h": 193,
-          "file": "layers/foot_L_2545fc93c006.png"
+          "file": "layers/foot_L_2f4432e01aa1.png"
         },
         "foot_R": {
           "x": 517,
           "y": 800,
           "w": 86,
           "h": 193,
-          "file": "layers/foot_R_601b40af3a31.png"
+          "file": "layers/foot_R_f21420caa219.png"
         },
         "arm_L": {
           "x": 297,
           "y": 574,
           "w": 151,
           "h": 191,
-          "file": "layers/arm_L_14eeeffd4c55.png"
+          "file": "layers/arm_L_755994917659.png"
         },
         "arm_R": {
           "x": 576,
           "y": 574,
           "w": 151,
           "h": 191,
-          "file": "layers/arm_R_34bdfa541f40.png"
+          "file": "layers/arm_R_41c3c3ae797e.png"
         },
         "skirt": {
           "x": 298,
           "y": 656,
           "w": 427,
           "h": 289,
-          "file": "layers/skirt_d61954fd3437.png"
+          "file": "layers/skirt_28f5ddef4d43.png"
         },
         "torso": {
           "x": 415,
           "y": 546,
           "w": 193,
           "h": 137,
-          "file": "layers/torso_53b08d7ba111.png"
+          "file": "layers/torso_14859eb6ad5e.png"
         },
         "ear_L": {
           "x": 264,
           "y": 89,
           "w": 171,
           "h": 240,
-          "file": "layers/ear_L_8056d41d17ca.png"
+          "file": "layers/ear_L_99d6c91023a4.png"
         },
         "ear_R": {
           "x": 589,
           "y": 89,
           "w": 171,
           "h": 240,
-          "file": "layers/ear_R_f531e690c137.png"
+          "file": "layers/ear_R_c933734eca82.png"
         },
         "face_base": {
           "x": 286,
           "y": 122,
           "w": 452,
           "h": 445,
-          "file": "layers/face_base_6e6c4ee30766.png"
+          "file": "layers/face_base_6e184694212e.png"
         },
         "expr_overlay": {
           "x": 383,
@@ -423,21 +423,21 @@
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_L_16dbaaa9604f.png"
+          "file": "layers/side_lock_L_3dccb56e9b77.png"
         },
         "side_lock_R": {
           "x": 617,
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_R_658a328c7357.png"
+          "file": "layers/side_lock_R_489ce2fe46de.png"
         },
         "front_bangs": {
           "x": 249,
           "y": 121,
           "w": 528,
           "h": 413,
-          "file": "layers/front_bangs_b81344ebdc34.png"
+          "file": "layers/front_bangs_6f4ef61ade6d.png"
         },
         "hairclip": {
           "x": 635,
@@ -451,7 +451,7 @@
           "y": 42,
           "w": 115,
           "h": 121,
-          "file": "layers/ahoge_b09f02dbf764.png"
+          "file": "layers/ahoge_cc4caf1176b7.png"
         }
       }
     },
@@ -717,70 +717,70 @@
           "y": 222,
           "w": 688,
           "h": 673,
-          "file": "layers/hair_back_089de11dea26.png"
+          "file": "layers/hair_back_5f4964e762f4.png"
         },
         "foot_L": {
           "x": 394,
           "y": 812,
           "w": 97,
           "h": 185,
-          "file": "layers/foot_L_a0e3c4dd7250.png"
+          "file": "layers/foot_L_27e70306a0b3.png"
         },
         "foot_R": {
           "x": 533,
           "y": 812,
           "w": 97,
           "h": 185,
-          "file": "layers/foot_R_1df0e9c2c91e.png"
+          "file": "layers/foot_R_3ddbb6807f54.png"
         },
         "arm_L": {
           "x": 247,
           "y": 480,
           "w": 214,
           "h": 167,
-          "file": "layers/arm_L_cd02737770d6.png"
+          "file": "layers/arm_L_19e704b0751e.png"
         },
         "arm_R": {
           "x": 563,
           "y": 480,
           "w": 214,
           "h": 167,
-          "file": "layers/arm_R_b81c134b7128.png"
+          "file": "layers/arm_R_3c82e5bffe96.png"
         },
         "skirt": {
           "x": 298,
           "y": 656,
           "w": 427,
           "h": 289,
-          "file": "layers/skirt_d61954fd3437.png"
+          "file": "layers/skirt_28f5ddef4d43.png"
         },
         "torso": {
           "x": 415,
           "y": 546,
           "w": 193,
           "h": 137,
-          "file": "layers/torso_53b08d7ba111.png"
+          "file": "layers/torso_14859eb6ad5e.png"
         },
         "ear_L": {
           "x": 264,
           "y": 89,
           "w": 171,
           "h": 240,
-          "file": "layers/ear_L_8056d41d17ca.png"
+          "file": "layers/ear_L_99d6c91023a4.png"
         },
         "ear_R": {
           "x": 589,
           "y": 89,
           "w": 171,
           "h": 240,
-          "file": "layers/ear_R_f531e690c137.png"
+          "file": "layers/ear_R_c933734eca82.png"
         },
         "face_base": {
           "x": 286,
           "y": 122,
           "w": 452,
           "h": 445,
-          "file": "layers/face_base_6e6c4ee30766.png"
+          "file": "layers/face_base_6e184694212e.png"
         },
         "expr_overlay": {
           "x": 358,
@@ -794,21 +794,21 @@
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_L_16dbaaa9604f.png"
+          "file": "layers/side_lock_L_3dccb56e9b77.png"
         },
         "side_lock_R": {
           "x": 617,
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_R_658a328c7357.png"
+          "file": "layers/side_lock_R_489ce2fe46de.png"
         },
         "front_bangs": {
           "x": 249,
           "y": 121,
           "w": 528,
           "h": 413,
-          "file": "layers/front_bangs_b81344ebdc34.png"
+          "file": "layers/front_bangs_6f4ef61ade6d.png"
         },
         "hairclip": {
           "x": 635,
@@ -822,7 +822,7 @@
           "y": 42,
           "w": 115,
           "h": 121,
-          "file": "layers/ahoge_b09f02dbf764.png"
+          "file": "layers/ahoge_cc4caf1176b7.png"
         }
       }
     },
@@ -1092,70 +1092,70 @@
           "y": 222,
           "w": 688,
           "h": 673,
-          "file": "layers/hair_back_089de11dea26.png"
+          "file": "layers/hair_back_5f4964e762f4.png"
         },
         "foot_L": {
           "x": 421,
           "y": 800,
           "w": 86,
           "h": 193,
-          "file": "layers/foot_L_2545fc93c006.png"
+          "file": "layers/foot_L_2f4432e01aa1.png"
         },
         "foot_R": {
           "x": 517,
           "y": 800,
           "w": 86,
           "h": 193,
-          "file": "layers/foot_R_601b40af3a31.png"
+          "file": "layers/foot_R_f21420caa219.png"
         },
         "skirt": {
           "x": 298,
           "y": 656,
           "w": 427,
           "h": 289,
-          "file": "layers/skirt_d61954fd3437.png"
+          "file": "layers/skirt_28f5ddef4d43.png"
         },
         "torso": {
           "x": 415,
           "y": 546,
           "w": 193,
           "h": 137,
-          "file": "layers/torso_53b08d7ba111.png"
+          "file": "layers/torso_14859eb6ad5e.png"
         },
         "cradle_arm": {
           "x": 432,
           "y": 564,
           "w": 197,
           "h": 173,
-          "file": "layers/cradle_arm_ba29d92ac11b.png"
+          "file": "layers/cradle_arm_b80a37106514.png"
         },
         "chin_arm": {
           "x": 379,
           "y": 518,
           "w": 110,
           "h": 188,
-          "file": "layers/chin_arm_9f0242f0bd50.png"
+          "file": "layers/chin_arm_d36996fd8464.png"
         },
         "ear_L": {
           "x": 220,
           "y": 132,
           "w": 216,
           "h": 211,
-          "file": "layers/ear_L_b7855dc99821.png"
+          "file": "layers/ear_L_6742137a8f9e.png"
         },
         "ear_R": {
           "x": 589,
           "y": 89,
           "w": 171,
           "h": 240,
-          "file": "layers/ear_R_f531e690c137.png"
+          "file": "layers/ear_R_c933734eca82.png"
         },
         "face_base": {
           "x": 286,
           "y": 122,
           "w": 452,
           "h": 445,
-          "file": "layers/face_base_6e6c4ee30766.png"
+          "file": "layers/face_base_6e184694212e.png"
         },
         "expr_overlay": {
           "x": 383,
@@ -1211,21 +1211,21 @@
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_L_16dbaaa9604f.png"
+          "file": "layers/side_lock_L_3dccb56e9b77.png"
         },
         "side_lock_R": {
           "x": 617,
           "y": 270,
           "w": 155,
           "h": 357,
-          "file": "layers/side_lock_R_658a328c7357.png"
+          "file": "layers/side_lock_R_489ce2fe46de.png"
         },
         "front_bangs": {
           "x": 249,
           "y": 121,
           "w": 528,
           "h": 413,
-          "file": "layers/front_bangs_b81344ebdc34.png"
+          "file": "layers/front_bangs_6f4ef61ade6d.png"
         },
         "hairclip": {
           "x": 635,
@@ -1239,7 +1239,7 @@
           "y": 42,
           "w": 115,
           "h": 121,
-          "file": "layers/ahoge_b09f02dbf764.png"
+          "file": "layers/ahoge_cc4caf1176b7.png"
         }
       }
     },
@@ -1401,70 +1401,70 @@
           "y": 124,
           "w": 664,
           "h": 758,
-          "file": "layers/hair_back_6953dfe9fabe.png"
+          "file": "layers/hair_back_77c5718f509d.png"
         },
         "foot_L": {
           "x": 431,
           "y": 799,
           "w": 82,
           "h": 200,
-          "file": "layers/foot_L_1b93358a38f1.png"
+          "file": "layers/foot_L_f71fee8635d6.png"
         },
         "foot_R": {
           "x": 518,
           "y": 807,
           "w": 89,
           "h": 187,
-          "file": "layers/foot_R_2748f290e473.png"
+          "file": "layers/foot_R_2596d0d306bb.png"
         },
         "skirt": {
           "x": 298,
           "y": 652,
           "w": 424,
           "h": 300,
-          "file": "layers/skirt_efd6da82ad55.png"
+          "file": "layers/skirt_64df310d83a2.png"
         },
         "torso": {
           "x": 411,
           "y": 534,
           "w": 191,
           "h": 153,
-          "file": "layers/torso_f51eca9c2915.png"
+          "file": "layers/torso_dfd989974aaa.png"
         },
         "arms_clasped": {
           "x": 398,
           "y": 570,
           "w": 243,
           "h": 183,
-          "file": "layers/arms_clasped_2c2f0699dead.png"
+          "file": "layers/arms_clasped_2ea53a7ef626.png"
         },
         "ear_L": {
           "x": 216,
           "y": 137,
           "w": 213,
           "h": 185,
-          "file": "layers/ear_L_35a461c8ff54.png"
+          "file": "layers/ear_L_54f477af8369.png"
         },
         "ear_R": {
           "x": 628,
           "y": 155,
           "w": 203,
           "h": 178,
-          "file": "layers/ear_R_dc973404c3dc.png"
+          "file": "layers/ear_R_f0897c32d94c.png"
         },
         "face_base": {
           "x": 277,
           "y": 120,
           "w": 500,
           "h": 511,
-          "file": "layers/face_base_63e7cf154bd4.png"
+          "file": "layers/face_base_6399542210d2.png"
         },
         "ahoge": {
           "x": 523,
           "y": 58,
           "w": 123,
           "h": 121,
-          "file": "layers/ahoge_018e339a711a.png"
+          "file": "layers/ahoge_0d40778edfab.png"
         }
       }
     }
@@ -1484,14 +1484,6 @@
       "h": 124,
       "file": "props/prop_question.png"
     }
-  },
-  "shadingEdition": "v7.3-cel-crisp",
-  "padScale": 0.905,
-  "insetFracs": {
-    "left": 0.192,
-    "right": 0.192,
-    "top": 0.126,
-    "bottom": 0.024
   },
   "spinFrames": [
     {
@@ -1573,5 +1565,13 @@
         350.4
       ]
     }
-  ]
+  ],
+  "shadingEdition": "v7.5-wisteria-silk",
+  "padScale": 0.905,
+  "insetFracs": {
+    "left": 0.192,
+    "right": 0.192,
+    "top": 0.126,
+    "bottom": 0.024
+  }
 }

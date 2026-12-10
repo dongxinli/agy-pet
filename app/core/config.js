@@ -19,9 +19,9 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
 const DEFAULT_PORT = 47340;
 const BASE_PET_SIZE = 236;
-const BASE_MARGIN_X = 56;
-const BASE_MARGIN_TOP = 92;
-const BASE_MARGIN_BOTTOM = 26;
+const BASE_MARGIN_X = 80;
+const BASE_MARGIN_TOP = 132;
+const BASE_MARGIN_BOTTOM = 92;
 
 const DEFAULT_SETTINGS = {
   scale: 1.0,
@@ -41,7 +41,7 @@ const DEFAULT_SETTINGS = {
 
 const BUILTIN_ACTIONS = [
   { id: 'idle', label: '乖巧待机', durationMs: 4200 },
-  { id: 'spin', label: '转圈圈', durationMs: 2420 },
+  { id: 'spin', label: '转圈圈', durationMs: 3760 },
   { id: 'thinking', label: '摸下巴思考', durationMs: 5200 },
   { id: 'done', label: '举手欢呼', durationMs: 5000 },
   { id: 'sleep', label: '吹泡打盹', durationMs: 8500 }

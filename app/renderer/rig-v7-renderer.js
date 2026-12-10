@@ -51,7 +51,7 @@
       id: 'spin',
       assetState: 'happy',
       label: '5. 转圈圈 (spin)',
-      duration: 1.18,
+      duration: 1.85,
       desc: '原生骨架轻蹲蓄力 -> 8 方位真手绘 360° 立体跃起转身与 60fps 离心丝带随动 -> 落地回接原生骨架惯性刹车',
     },
   };
@@ -356,7 +356,7 @@
       // while driving continuous 60fps parabolic hop, body lean, centrifugal ribbon sway & swirling star trails
       if (u < 0.80) {
         const k = (u - 0.16) / 0.64;
-        const eased = lerp(k, k * k * (3 - 2 * k), 0.34);
+        const eased = lerp(k, k * k * (3 - 2 * k), 0.42);
         const fPos = clamp(eased * 7.0, 0, 6.9999);
         const idx = Math.floor(fPos);
         const sub = fPos - idx;

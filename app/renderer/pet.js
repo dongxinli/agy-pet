@@ -19,10 +19,12 @@
   const sound = new window.AgySoundFX();
   const rigEngine = new window.AgyLiveRigEngine(rigCanvas);
   rigEngine.onPettingHeart = (u, v) => {
-    const baseFacing = activePack.facing === -1 ? -1 : 1;
-    const mirrorFlag = facing === baseFacing ? 1 : -1;
-    const su = mirrorFlag === -1 ? 1 - u : u;
+    const su = getMirrorFlag() === -1 ? 1 - u : u;
     spawnSparkles('heart', 2, 22 + su * metrics.petBox, 16 + v * metrics.petBox);
+  };
+  rigEngine.onEarInteract = (_side, u, v, isPoke) => {
+    const su = getMirrorFlag() === -1 ? 1 - u : u;
+    spawnSparkles('star', isPoke ? 3 : 1, 22 + su * metrics.petBox, 18 + v * metrics.petBox);
   };
   const mediaPlayer = new window.AgyMediaPlayer(mediaStage, () => {
     window.agyPet.notifyClipEnded();
@@ -35,7 +37,7 @@
     throwEnabled: true,
     zeroGravity: false
   };
-  let metrics = { petBox: 216, marginX: 56, marginTop: 92, marginBottom: 26, width: 328, height: 334 };
+  let metrics = { petBox: 236, marginX: 80, marginTop: 132, marginBottom: 38, width: 396, height: 406 };
   let displays = {
     primaryIndex: 0,
     areas: [{ x: 0, y: 0, width: 1920, height: 1040 }],
@@ -60,6 +62,8 @@
     sling: false,
     sxDown: 0,
     syDown: 0,
+    downU: -1,
+    downV: -1,
     startBodyX: 0,
     startBodyY: 0,
     targetX: 0,
@@ -172,6 +176,16 @@
         bodySize: metrics.petBox
       });
     }
+    updateBubblePlacement();
+  }
+
+  function updateBubblePlacement() {
+    if (!displays || !Array.isArray(displays.areas) || displays.areas.length === 0) return;
+    const space = buildThrowSpace();
+    const idx = P.screenOfBox(space, bodyPos.x, bodyPos.y);
+    const area = displays.areas[idx] || displays.areas[0];
+    const headRoom = bodyPos.y - area.y;
+    bubbleEl.classList.toggle('below', headRoom < 108);
   }
 
   function getMirrorFlag() {
@@ -285,7 +299,13 @@
       if (clientX >= pr.left && clientX <= pr.right && clientY >= pr.top && clientY <= pr.bottom) return true;
     }
     const hr = hitbox.getBoundingClientRect();
-    const nx = (clientX - (hr.left + hr.width / 2)) / (hr.width * 0.38);
+    if (hr.width > 0 && hr.height > 0 && activePack.kind === 'live-rig') {
+      const rawU = (clientX - hr.left) / hr.width;
+      const u = getMirrorFlag() === -1 ? 1 - rawU : rawU;
+      const v = (clientY - hr.top) / hr.height;
+      if (rigEngine.hitTestEar(u, v)) return true;
+    }
+    const nx = (clientX - (hr.left + hr.width / 2)) / (hr.width * 0.39);
     const ny = (clientY - (hr.top + hr.height * 0.50)) / (hr.height * 0.47);
     return nx * nx + ny * ny <= 1.0;
   }
@@ -306,6 +326,15 @@
     drag.sling = isSling;
     drag.sxDown = e.screenX;
     drag.syDown = e.screenY;
+    const hrDown = hitbox.getBoundingClientRect();
+    if (hrDown.width > 0 && hrDown.height > 0) {
+      const rawU = (e.clientX - hrDown.left) / hrDown.width;
+      drag.downU = getMirrorFlag() === -1 ? 1 - rawU : rawU;
+      drag.downV = (e.clientY - hrDown.top) / hrDown.height;
+    } else {
+      drag.downU = -1;
+      drag.downV = -1;
+    }
     drag.startBodyX = bodyPos.x;
     drag.startBodyY = bodyPos.y;
     drag.targetX = bodyPos.x;
@@ -451,8 +480,17 @@
       triggerSquash(0.74);
       window.agyPet.togglePanel();
     } else {
+      const clickU = drag.downU;
+      const clickV = drag.downV;
       clickTimer = setTimeout(() => {
         clickTimer = null;
+        const earSide = activePack.kind === 'live-rig' ? rigEngine.hitTestEar(clickU, clickV) : null;
+        if (earSide) {
+          rigEngine.pokeEar(earSide, 1.18, clickU, clickV);
+          triggerSquash(0.92, 'floor');
+          if (!settings.dnd && settings.soundEnabled) sound.play('pop');
+          return;
+        }
         triggerSquash(0.79, 'floor');
         tiltSpring.v += (Math.random() < 0.5 ? -1 : 1) * 78;
         rigEngine.triggerBlinkNow();
@@ -488,7 +526,9 @@
     if (bubbleTimer) clearTimeout(bubbleTimer);
     const tone = payload.tone || 'info';
     const icons = { done: '✦', error: '!', waiting: '⏳', running: '✦', info: '✦', muted: '·' };
-    bubbleEl.className = `bubble tone-${tone}`;
+    const isBelow = bubbleEl.classList.contains('below');
+    bubbleEl.className = `bubble tone-${tone}${isBelow ? ' below' : ''}`;
+    updateBubblePlacement();
     bubbleIconEl.textContent = icons[tone] || '✦';
     bubbleTextEl.textContent = payload.text;
     const ttl = Math.max(1800, Number(payload.ttlMs) || 4500);
@@ -547,7 +587,7 @@
       return;
     }
     if (now < nextIdleSpinAt) return;
-    idleSpinUntil = now + 1220;
+    idleSpinUntil = now + 1890;
     syncPoseDisplay();
   }
 

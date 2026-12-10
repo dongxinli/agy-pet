@@ -28,7 +28,8 @@ const {
   loadSettings,
   saveSettings,
   writeJsonAtomic,
-  getWindowMetrics
+  getWindowMetrics,
+  clipText
 } = require('../core/config');
 const { StateStore } = require('../core/state-store');
 const { scanPacks } = require('../core/pack-loader');
@@ -44,7 +45,7 @@ function formatStatusReport(snapshot) {
       pose: 'error',
       tone: 'error',
       text: c.unreadError === 1 && first
-        ? `${first.projectName} 任务异常${detail}`
+        ? `${clipText(first.projectName, 22)} 任务异常${clipText(detail, 56)}`
         : `有 ${c.unreadError} 个项目任务异常，请打开看板查看`
     };
   }
@@ -54,7 +55,7 @@ function formatStatusReport(snapshot) {
       pose: 'thinking',
       tone: 'running',
       text: c.running === 1 && first
-        ? `${first.projectName}：${first.lastToolSummary || '任务执行中'}`
+        ? `${clipText(first.projectName, 22)}：${first.lastToolSummary || '任务执行中'}`
         : `当前有 ${c.running} 个项目运行中`
     };
   }
@@ -71,7 +72,7 @@ function formatStatusReport(snapshot) {
       pose: 'done',
       tone: 'done',
       text: c.unreadDone === 1 && first
-        ? `${first.projectName}：任务已完成`
+        ? `${clipText(first.projectName, 22)}：任务已完成`
         : `有 ${c.unreadDone} 个项目已完成，双击查看详情`
     };
   }
@@ -143,8 +144,8 @@ function getDisplaysPayload() {
 function defaultWindowOrigin() {
   const area = screen.getPrimaryDisplay().workArea;
   return {
-    x: Math.round(area.x + area.width - metrics.width - 28),
-    y: Math.round(area.y + area.height - metrics.height - 12)
+    x: Math.round(area.x + area.width - metrics.marginX - metrics.petBox - 28),
+    y: Math.round(area.y + area.height - metrics.marginTop - metrics.petBox - 28)
   };
 }
 
