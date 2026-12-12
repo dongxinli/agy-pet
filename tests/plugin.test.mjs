@@ -114,7 +114,7 @@ test('builtin v8 celestial-mage live-rig pack loads all 3 actions, complete laye
   assert.deepEqual(pack.actionMenu.map((a) => a.id), ['idle', 'thinking', 'done']);
   const common = [
     'hair_back', 'hat_brim_back', 'ear_L', 'ear_R',
-    'skirt_back', 'legs', 'sleeve_L', 'skirt_body', 'sleeve_R', 'cape_collar',
+    'skirt_back', 'legs', 'leg_L', 'leg_R', 'sleeve_L', 'skirt_body', 'sleeve_R', 'cape_collar',
     'head_blank', 'bangs_over_eyes', 'head_open_sclera', 'head_open_eyelid_mask', 'head_open_lower_mask',
     'iris_L_native', 'iris_R_native', 'lash_ribbon_L', 'lash_ribbon_R',
     'lash_open_ribbon_L', 'lash_open_ribbon_R',
@@ -318,4 +318,295 @@ test('StateStore treats /compact and slash-command TERMINAL_CUSTOM_HOOK without 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('AgyLiveRigEngine batch-1 lively interactions: idle fidgets, Star Spirit spring, multi-zone pokes & deep headpat', async () => {
+  const vm = await import('node:vm');
+  const makeStubCanvas = () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      clearRect() {},
+      drawImage() {},
+      save() {},
+      restore() {},
+      setTransform() {},
+      getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)) }),
+      putImageData() {}
+    })
+  });
+  const ctxObj = {
+    window: { AgyPhysics, AgyRigV6: { ACTIONS: { idle: { duration: 4.2 } }, evaluateState: () => ({}) } },
+    document: { createElement: () => makeStubCanvas() },
+    performance: { now: () => 1000 },
+    Image: class { set src(_v) { if (this.onload) this.onload(); } },
+    setTimeout,
+    clearTimeout,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    Boolean,
+    Promise
+  };
+  ctxObj.window.window = ctxObj.window;
+  const mageSrc = fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'rig-v8-mage-renderer.js'), 'utf8');
+  const engSrc = fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'live-rig-engine.js'), 'utf8');
+  vm.runInNewContext(mageSrc, ctxObj);
+  vm.runInNewContext(engSrc, ctxObj);
+
+  const pack = getBuiltinPack();
+  const engine = new ctxObj.window.AgyLiveRigEngine(makeStubCanvas());
+  engine.isMageRig = true;
+  engine.activeCore = ctxObj.window.AgyRigV8Mage;
+  engine.renderer = { spec: pack.rig.spec };
+  engine.padScale = pack.rig.spec.padScale;
+  engine.setPose('idle');
+
+  // 1. Multi-zone hitboxes map accurately to calibrated parts
+  const sc = engine.getStarSpiritNormalizedCenter();
+  const normZone = (u, v) => {
+    const r = engine.hitTestInteractiveZone(u, v);
+    return r ? { ...r } : null;
+  };
+  assert.deepEqual(normZone(sc.u, sc.v), { zone: 'star' });
+  assert.deepEqual(normZone(0.36, 0.31), { zone: 'ear', side: 'L' });
+  assert.deepEqual(normZone(0.64, 0.33), { zone: 'ear', side: 'R' });
+  assert.deepEqual(normZone(0.40, 0.53), { zone: 'cheek', side: 'L' });
+  assert.deepEqual(normZone(0.57, 0.53), { zone: 'cheek', side: 'R' });
+  assert.deepEqual(normZone(0.50, 0.20), { zone: 'hat', side: 'R' });
+  assert.deepEqual(normZone(0.47, 0.85), { zone: 'feet', side: 'L' });
+  assert.equal(normZone(0.49, 0.67), null);
+
+  // 2. Poking Star Spirit launches independent spin/squash/ripple & mage glance
+  let starEvents = 0;
+  engine.onStarInteract = () => { starEvents += 1; };
+  assert.equal(engine.pokeStarSpirit(1.18, sc.u, sc.v), true);
+  assert.equal(starEvents, 1);
+  assert.ok(engine.starJoy > 0.9 && engine.starGlanceT > 1.0 && engine.starRippleT > 0);
+  engine.step(0.05, 1050);
+  const starPose = engine.composePose();
+  assert.ok(Math.abs(starPose.starRot) > 8 && starPose.gazeX < -0.35);
+
+  // 3. Cheek, hat & feet pokes drive their respective physical channels cleanly
+  const partHits = [];
+  engine.onPartInteract = (zone, side) => partHits.push(`${zone}:${side}`);
+  assert.equal(engine.pokeCheek('L', 1.1), true);
+  assert.ok(engine.cheekBlushL > 0.8 && engine.cheekBlushL > engine.cheekBlushR);
+  assert.equal(engine.pokeHat('L', 1.1), true);
+  assert.ok(engine.sp.hatY.v < -100);
+  assert.equal(engine.pokeFeet('R', 1.1), true);
+  assert.ok(engine.sp.legRRot.v < -130 && Math.abs(engine.sp.legRRot.v) > Math.abs(engine.sp.legLRot.v) * 4);
+  assert.ok(engine.sp.legRLift.v > 25 && engine.sp.skirtFlip.v > 60);
+  assert.equal(engine.pokeFeet('L', 1.1), true);
+  assert.ok(engine.sp.legLRot.v > 110 && engine.sp.legLLift.v > 25);
+  assert.deepEqual(partHits, ['cheek:L', 'hat:L', 'feet:R', 'feet:L']);
+
+  // 4. Autonomous idle fidget triggers and cleanly expires without stuck eyes closed
+  engine.starGlanceT = 0;
+  engine.cheekShyT = 0;
+  const kind = engine.triggerIdleFidget('double_blink');
+  assert.equal(kind, 'double_blink');
+  assert.equal(engine.needsHighFps(), true);
+  let sawBlink = false;
+  for (let i = 0; i < 65; i += 1) {
+    engine.step(1 / 60, 1200 + i * 16.6);
+    if (engine.composePose().blink > 0.5) sawBlink = true;
+  }
+  assert.equal(sawBlink, true);
+  assert.equal(engine.idleFidget, null);
+  assert.equal(engine.composePose().squint, 0);
+
+  // 5. Continuous deep headpat builds petDeep and cleanly decays back to 0 on release
+  for (let i = 0; i < 150; i += 1) {
+    engine.petHappiness = 1.0;
+    engine.petHoldT = 0.5;
+    engine.step(1 / 60, 2500 + i * 16.6);
+  }
+  assert.ok(engine.petDeep > 0.85, `expected deep headpat > 0.85, got ${engine.petDeep}`);
+  engine.petHoldT = 0;
+  for (let i = 0; i < 260; i += 1) {
+    engine.step(1 / 60, 5200 + i * 16.6);
+  }
+  assert.equal(engine.petSmooth, 0);
+  assert.equal(engine.petDeep, 0);
+});
+
+test('AgyLiveRigEngine batch-2 physics/mood links & SoundFX storybook chimes work cleanly', async () => {
+  const vm = await import('node:vm');
+  const makeStubCanvas = () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      clearRect() {},
+      drawImage() {},
+      save() {},
+      restore() {},
+      setTransform() {},
+      getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)) }),
+      putImageData() {}
+    })
+  });
+  let toneCount = 0;
+  class FakeAudioCtx {
+    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+    resume() { return Promise.resolve(); }
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        start() { toneCount += 1; },
+        stop() {}
+      };
+    }
+    createGain() {
+      return {
+        gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {}
+      };
+    }
+  }
+  const ctxObj = {
+    window: {
+      AgyPhysics,
+      AgyRigV6: { ACTIONS: { idle: { duration: 4.2 } }, evaluateState: () => ({}) },
+      AudioContext: FakeAudioCtx
+    },
+    document: { createElement: () => makeStubCanvas() },
+    performance: { now: () => 1000 },
+    Image: class { set src(_v) { if (this.onload) this.onload(); } },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    Boolean,
+    Promise
+  };
+  ctxObj.window.window = ctxObj.window;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'rig-v8-mage-renderer.js'), 'utf8'), ctxObj);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'live-rig-engine.js'), 'utf8'), ctxObj);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'app', 'renderer', 'sound.js'), 'utf8'), ctxObj);
+
+  const pack = getBuiltinPack();
+  const engine = new ctxObj.window.AgyLiveRigEngine(makeStubCanvas());
+  engine.isMageRig = true;
+  engine.activeCore = ctxObj.window.AgyRigV8Mage;
+  engine.renderer = { spec: pack.rig.spec };
+  engine.padScale = pack.rig.spec.padScale;
+
+  // 1. Error pose maps to idle + smooth errorMood (never stuck casting on error!)
+  engine.setPose('error');
+  assert.equal(engine.rigState, 'idle');
+  engine.setUnreadError(true);
+  for (let i = 0; i < 45; i += 1) engine.step(1 / 60, 1000 + i * 16.6);
+  const errPose = engine.composePose();
+  assert.ok(errPose.errorMood > 0.9);
+  assert.ok(errPose.earLRot < -4 && errPose.earRRot > 4);
+  // Clearing unread error & returning to idle smoothly clears errorMood
+  engine.setPose('idle');
+  engine.setUnreadError(false);
+  for (let i = 0; i < 65; i += 1) engine.step(1 / 60, 2000 + i * 16.6);
+  assert.equal(engine.errorMood, 0);
+
+  // 2. High-speed flight drives windSquint & velocity-aligned gaze, then settles on landing
+  engine.setPose('drag');
+  for (let i = 0; i < 30; i += 1) {
+    engine.setMotionTelemetry(980, -120, 1, 1 / 60);
+    engine.step(1 / 60, 3200 + i * 16.6);
+  }
+  const fastPose = engine.composePose();
+  assert.ok(engine.windSquint > 0.25 && fastPose.gazeX > 0.4 && fastPose.squint === 0);
+  // Carried dangle produces leisurely independent anti-phase left/right leg oscillation (not locked together!)
+  engine.setMotionTelemetry(0, 0, 1, 1 / 60);
+  let maxLegDiff = 0;
+  for (let i = 0; i < 95; i += 1) {
+    engine.step(1 / 60, 3800 + i * 16.6);
+    const dp = engine.composePose();
+    maxLegDiff = Math.max(maxLegDiff, Math.abs(dp.legLRot - dp.legRRot));
+  }
+  assert.ok(maxLegDiff > 5.0, `expected independent anti-phase leg swing > 5.0 deg, got ${maxLegDiff}`);
+  engine.notifyImpact('right', 620);
+  assert.ok(engine.manualBlinkT === 0 && engine.sp.starX.v < -80);
+  engine.setPose('idle');
+  engine.notifyLanded(380);
+  assert.ok(engine.landSettleT > 0.6);
+  for (let i = 0; i < 80; i += 1) {
+    engine.setMotionTelemetry(0, 0, 1, 1 / 60);
+    engine.step(1 / 60, 4200 + i * 16.6);
+  }
+  assert.equal(engine.windSquint, 0);
+  assert.equal(engine.landSettleT, 0);
+
+  // 3. Zero-gravity float & PostToolUse pulse & night factor override
+  engine.setZeroGravity(true);
+  engine.setNightFactor(0.85);
+  engine.step(0.1, 6000);
+  const zgPose = engine.composePose();
+  assert.equal(zgPose.zeroGravity, true);
+  assert.equal(zgPose.nightFactor, 0.85);
+
+  engine.setPose('thinking');
+  engine.notifyToolPulse(false);
+  assert.equal(engine.toolPulse, 1);
+  assert.equal(engine.composePose().toolPulse, 1);
+  for (let i = 0; i < 60; i += 1) engine.step(1 / 60, 6200 + i * 16.6);
+  assert.equal(engine.toolPulse, 0);
+
+  // 4. Storybook gentle chimes execute cleanly via WebAudio
+  const sfx = new ctxObj.window.AgySoundFX();
+  sfx.play('star');
+  sfx.play('hat');
+  sfx.play('cheek');
+  sfx.play('pulse');
+  assert.equal(toneCount, 5);
+
+  // 5. Five-tier power-saving adaptive FPS + Calm Idle 20-slot HQ ring cache:
+  //    calm idle (even with zeroGravity + stationary cursor) drops to 5 fps and hits the 20-slot HQ ring cache,
+  //    distant office cursor stays low-power at 12 fps, near-pet gaze runs at 28 fps, spellcasting at 32 fps, pokes at 60 fps!
+  engine.setPose('idle');
+  engine.setZeroGravity(true);
+  engine.setUnreadError(false);
+  engine.idleFidget = null;
+  engine.nextFidgetIn = 999;
+  engine.toolPulse = 0;
+  engine.setCursorGaze(0.2, 0.1, 300, 1);
+  for (let i = 0; i < 120; i += 1) engine.step(1 / 30, 8000 + i * 33.3);
+  engine.phase = 0.25;
+  assert.equal(engine.needsHighFps(), false);
+  assert.equal(engine.getTargetFps(), 5);
+  assert.equal(engine.canUseCalmIdleCache(), true);
+  // Natural blink slot inside idle loop stays on calm cached 5 fps cadence
+  engine.phase = 0.68;
+  assert.equal(engine.getTargetFps(), 5);
+  assert.equal(engine.canUseCalmIdleCache(), true);
+  engine.phase = 0.25;
+  // Leisurely idle fidget uses smooth 20 fps cadence (only snappy blinks/ear twitches need 60 fps)
+  engine.triggerIdleFidget('curious_scan');
+  assert.equal(engine.getTargetFps(), 20);
+  engine.idleFidget = null;
+  // Steady spellcasting uses smooth 32 fps cadence
+  engine.setPose('thinking');
+  engine.fadeAlpha = 0;
+  for (let i = 0; i < 60; i += 1) engine.step(1 / 30, 12000 + i * 33.3);
+  assert.equal(engine.getTargetFps(), 32);
+  // Distant cursor motion stays gentle (12 fps); near-pet cursor uses 28 fps; direct poke wakes 60 fps!
+  engine.setPose('idle');
+  engine.fadeAlpha = 0;
+  engine.setCursorGaze(0.65, -0.2, 820, 1);
+  assert.equal(engine.getTargetFps(), 12);
+  engine.setCursorGaze(-0.4, 0.15, 220, 1);
+  assert.equal(engine.getTargetFps(), 28);
+  engine.pokeHat('L', 1.0);
+  assert.equal(engine.needsHighFps(), true);
+  assert.equal(engine.getTargetFps(), 60);
 });

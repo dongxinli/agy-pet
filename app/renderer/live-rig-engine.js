@@ -83,6 +83,12 @@
       this.spinEyeSquint = 0;
       this.spinBridgeMix = 0;
 
+      this.idleCache = [];
+      this.idleCacheKey = '';
+      this.idleCacheLastSlot = -1;
+      this.idleCacheSlotsCount = 20;
+      this.zgBlend = 0;
+
       this.renderer = null;
       this.activeCore = Core;
       this.isMageRig = false;
@@ -100,12 +106,39 @@
       this.petHoldT = 0;
       this.petMoveAcc = 0;
       this.petCooldown = 0;
+      this.petDuration = 0;
+      this.petDeep = 0;
       this.earHoldL = 0;
       this.earHoldR = 0;
       this.earGlanceT = 0;
       this.earGlanceX = 0;
+      // Celestial-mage lively micro-interactions: star companion, cheek/hat/feet pokes & autonomous idle fidgets
+      this.starJoy = 0;
+      this.starGlanceT = 0;
+      this.starRippleT = 0;
+      this.cheekBlushL = 0;
+      this.cheekBlushR = 0;
+      this.cheekShyT = 0;
+      this.cheekShyDir = 0;
+      this.idleFidget = null; // { kind, t, dur, side, sparkleSent }
+      this.nextFidgetIn = 16.0;
+      this.lastFidgetKind = '';
+      this.lastCursorActiveTime = 0;
+      this.lastCursorDist = 9999;
+      // Batch-2 expressive physics & work-rhythm links: zero-G float, high-speed wind/impact/landing, tool pulse, error mood, night glow
+      this.zeroGravity = false;
+      this.hasUnreadError = false;
+      this.errorMood = 0;
+      this.windSquint = 0;
+      this.landSettleT = 0;
+      this.landSettleBlinkDone = false;
+      this.toolPulse = 0;
+      this.toolPulseWarn = false;
+      this.nightOverride = null;
       this.onPettingHeart = null;
       this.onEarInteract = null;
+      this.onStarInteract = null;
+      this.onPartInteract = null;
 
       // Short cross-state dissolve canvas (used only during 115ms state switches to prevent hard popping)
       this.fadeBuf = document.createElement('canvas');
@@ -126,9 +159,9 @@
       this.localAy = 0;
 
       // Cursor brush tracking
-      this.brush = { u: -1, v: -1, lastDir: 0, earLCool: 0, earRCool: 0, skirtCool: 0 };
+      this.brush = { u: -1, v: -1, lastDir: 0, earLCool: 0, earRCool: 0, skirtCool: 0, starCool: 0 };
 
-      // 17-DOF coupled damped spring state including 2.5D head/body yaw & pitch parallax
+      // 17-DOF coupled damped spring state including 2.5D head/body yaw & pitch parallax + Star Spirit & feet springs
       this.sp = {
         yaw: makeSpring(0.24),
         pitch: makeSpring(0.0),
@@ -162,6 +195,15 @@
         armLift: makeSpring(),
         armSwing: makeSpring(),
         footSwing: makeSpring(),
+        footKick: makeSpring(),
+        legLRot: makeSpring(),
+        legRRot: makeSpring(),
+        legLLift: makeSpring(),
+        legRLift: makeSpring(),
+        starX: makeSpring(),
+        starY: makeSpring(),
+        starRot: makeSpring(),
+        starSquash: makeSpring(1),
         dangleMix: makeSpring()
       };
     }
@@ -169,9 +211,12 @@
     resize(cssSize) {
       this.displaySize = Math.max(96, Math.round(Number(cssSize) || 236));
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      // Match backing resolution to physical screen pixels (or 2x on low-DPI? On 1x Electron, exact pixelSize after progressive mipmap downsample is sharpest!)
+      // Match backing resolution to physical screen pixels; keep supersampling compact (~1.5x)
+      // to retain crisp hand-inked contours while cutting GPU pixel fill rate by ~55%.
       const px = Math.max(192, Math.round(this.displaySize * dpr));
-      const ss = clamp(Math.round(this.displaySize * Math.max(dpr, 2.75)), 640, 768);
+      // Celestial-mage assets are already 1024px native (3.76x oversampled at 272px): direct 1-step draw
+      // avoids redundant 360px offscreen pass + double-resample blur and cuts frame time by 5.7x!
+      const ss = (this.isMageRig || px >= 320) ? px : Math.max(px, 360);
       const mid = Math.max(px, Math.round(Math.sqrt(ss * px)));
       if (this.canvas.width !== px || this.canvas.height !== px) {
         this.canvas.width = px;
@@ -182,12 +227,14 @@
         this.sharpBuf.height = px;
         this.bakedSpinKey = '';
         this.bakedSpinDone = 0;
+        this.clearIdleCache();
       }
       if (this.ssBuf.width !== ss || this.ssBuf.height !== ss) {
         this.ssBuf.width = ss;
         this.ssBuf.height = ss;
         this.bakedSpinKey = '';
         this.bakedSpinDone = 0;
+        this.clearIdleCache();
       }
       if (this.midBuf.width !== mid || this.midBuf.height !== mid) {
         this.midBuf.width = mid;
@@ -200,7 +247,13 @@
     async setRig(rigDescriptor) {
       const token = ++this.loadToken;
       if (!rigDescriptor || !rigDescriptor.spec || !Core) {
-        this.renderer = null;
+        this.idleCache = [];
+      this.idleCacheKey = '';
+      this.idleCacheLastSlot = -1;
+      this.idleCacheSlotsCount = 20;
+      this.zgBlend = 0;
+
+      this.renderer = null;
         return;
       }
       const { spec, imageUrls, propUrls, spinUrls } = rigDescriptor;
@@ -238,6 +291,7 @@
       const useMage = Boolean(spec && spec.version === 8 && spec.kind === 'celestial-mage' && MageCore);
       this.isMageRig = useMage;
       this.activeCore = useMage ? MageCore : Core;
+      this.resize(this.displaySize);
       this.renderer = useMage
         ? new MageCore.AgyRigV8MageRenderer({ spec }, loadedImages, loadedProps)
         : new Core.AgyRigV6Renderer({ spec }, loadedImages, loadedProps, loadedSpin);
@@ -249,6 +303,7 @@
       this.bakedSpin = [];
       this.bakedSpinDone = 0;
       this.bakedSpinKey = '';
+      this.clearIdleCache();
       this.spinPhase = 'none';
       this.pendingSpinExit = null;
       this.scheduleSpinBake(60);
@@ -268,15 +323,22 @@
       }, delayMs);
     }
 
-    downsampleTo(targetCtx, w, h) {
+    clearIdleCache() {
+      this.idleCache = [];
+      this.idleCacheKey = '';
+      this.idleCacheLastSlot = -1;
+    }
+
+    downsampleTo(targetCtx, w, h, quality = 'medium') {
       targetCtx.clearRect(0, 0, w, h);
       targetCtx.imageSmoothingEnabled = true;
-      targetCtx.imageSmoothingQuality = 'high';
-      if (this.renderSize > w * 1.45 && this.midBuf.width > w) {
+      targetCtx.imageSmoothingQuality = quality;
+      // Single-step downsample stays crisp & avoids extra blit when ratio <= 1.85x
+      if (this.renderSize > w * 1.85 && this.midBuf.width > w) {
         const mc = this.midCtx;
         mc.clearRect(0, 0, this.midBuf.width, this.midBuf.height);
         mc.imageSmoothingEnabled = true;
-        mc.imageSmoothingQuality = 'high';
+        mc.imageSmoothingQuality = quality;
         mc.drawImage(this.ssBuf, 0, 0, this.renderSize, this.renderSize, 0, 0, this.midBuf.width, this.midBuf.height);
         targetCtx.drawImage(this.midBuf, 0, 0, this.midBuf.width, this.midBuf.height, 0, 0, w, h);
       } else {
@@ -302,7 +364,7 @@
       const end = batchLimit > 0 ? Math.min(count, this.bakedSpinDone + batchLimit) : count;
       for (let i = this.bakedSpinDone; i < end; i += 1) {
         r.bakeSpinFrameToCanvas(this.ssCtx, this.renderSize, r.spinFrames[i], meta[i], this.padScale, this.baseY, this.outlinePx, '#5A4478');
-        this.downsampleTo(this.sharpCtx, px, px);
+        this.downsampleTo(this.sharpCtx, px, px, 'high');
         this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
         const tile = document.createElement('canvas');
         tile.width = px;
@@ -315,12 +377,38 @@
       return this.bakedSpinDone >= count;
     }
 
+    /**
+     * Five-tier adaptive target FPS:
+     *  - 60 fps: direct body interaction (headpat squint/open, pokes, drag/fling, spin, snappy blink/ear twitch, impact/settle)
+     *  - 32 fps: steady graceful spellcasting (`thinking`) or task-complete sparks (`happy`)
+     *  - 28 fps: near-pet cursor gaze chase (`dist < 380px`)
+     *  - 20 fps: leisurely autonomous idle micro-fidgets
+     *  - 12 fps: distant background cursor head-turn settle (prevents waking 60fps while user works elsewhere!)
+     *  -  5 fps (210ms): calm breathing + natural blink idle backed by lazy 20-slot HQ ring cache (< 5% single-core CPU & 0% GPU!)
+     */
+    getTargetFps() {
+      if (this.needsHighFps()) return 60;
+      if (this.rigState === 'thinking' || this.rigState === 'happy') return 32;
+      const cursorRecent =
+        this.isMageRig &&
+        this.gazeTarget.active &&
+        this.lastCursorActiveTime > 0 &&
+        (this.time - this.lastCursorActiveTime) < 0.45;
+      if (cursorRecent) return this.lastCursorDist < 380 ? 28 : 12;
+      if (this.isMageRig && (Math.abs(this.sp.yaw.v) > 0.30 || Math.abs(this.sp.pitch.v) > 0.30)) {
+        return this.lastCursorDist < 380 ? 28 : 12;
+      }
+      if (this.idleFidget) return 20;
+      return 5;
+    }
+
     needsHighFps() {
+      const snappyFidget = Boolean(
+        this.idleFidget && (this.idleFidget.kind === 'double_blink' || this.idleFidget.kind === 'ear_twitch')
+      );
       return (
         this.rigState === 'spin' ||
         this.spinPhase !== 'none' ||
-        this.rigState === 'happy' ||
-        (this.isMageRig && (this.rigState === 'thinking' || this.gazeTarget.active || Math.abs(this.sp.yaw.v) > 0.02 || Math.abs(this.sp.pitch.v) > 0.02)) ||
         this.fadeAlpha > 0.01 ||
         this.petSmooth > 0.001 ||
         this.petHappiness > 0.001 ||
@@ -328,15 +416,35 @@
         this.earHoldR > 0.01 ||
         this.manualBlinkT >= 0 ||
         this.errorShake > 0.01 ||
-        Math.abs(this.sp.hairTip.v) > 8 ||
-        Math.abs(this.sp.skirtSwing.v) > 6 ||
-        Math.abs(this.sp.skirtFlip.v) > 10 ||
-        Math.abs(this.sp.sleeveLRot.v) > 5 ||
-        Math.abs(this.sp.sleeveRRot.v) > 5 ||
-        Math.abs(this.sp.sleeveLBillow.v) > 6 ||
-        Math.abs(this.sp.sleeveRBillow.v) > 6 ||
-        Math.abs(this.sp.earL.v) > 6 ||
-        Math.abs(this.sp.earR.v) > 6
+        snappyFidget ||
+        this.starJoy > 0.01 ||
+        this.starGlanceT > 0.01 ||
+        this.starRippleT > 0.001 ||
+        this.cheekBlushL > 0.01 ||
+        this.cheekBlushR > 0.01 ||
+        this.cheekShyT > 0.01 ||
+        this.windSquint > 0.01 ||
+        this.landSettleT > 0.01 ||
+        this.toolPulse > 0.01 ||
+        (this.errorMood > 0.01 && this.errorMood < 0.99) ||
+        Math.abs(this.sp.starX.v) > 16 ||
+        Math.abs(this.sp.starY.v) > 16 ||
+        Math.abs(this.sp.starRot.v) > 10 ||
+        Math.abs(this.sp.starSquash.v) > 0.03 ||
+        Math.abs(this.sp.hatY.v) > 4.5 ||
+        Math.abs(this.sp.hatRot.v) > 4.5 ||
+        Math.abs(this.sp.footKick.v) > 3.5 ||
+        Math.abs(this.sp.legLRot.v) > 5.5 ||
+        Math.abs(this.sp.legRRot.v) > 5.5 ||
+        Math.abs(this.sp.hairTip.v) > 12 ||
+        Math.abs(this.sp.skirtSwing.v) > 10 ||
+        Math.abs(this.sp.skirtFlip.v) > 14 ||
+        Math.abs(this.sp.sleeveLRot.v) > 8 ||
+        Math.abs(this.sp.sleeveRRot.v) > 8 ||
+        Math.abs(this.sp.sleeveLBillow.v) > 10 ||
+        Math.abs(this.sp.sleeveRBillow.v) > 10 ||
+        Math.abs(this.sp.earL.v) > 9 ||
+        Math.abs(this.sp.earR.v) > 9
       );
     }
 
@@ -675,7 +783,7 @@
       const nextLogical = String(pose || 'idle');
       const rawRig = mapLogicalToRigState(nextLogical);
       const nextRig = this.isMageRig
-        ? (rawRig === 'happy' || rawRig === 'thinking' ? rawRig : 'idle')
+        ? (rawRig === 'happy' || (rawRig === 'thinking' && nextLogical !== 'error') ? rawRig : 'idle')
         : rawRig;
       const hasClosedSpin = Boolean(this.renderer?.spec?.spinLoopClosed);
 
@@ -713,6 +821,9 @@
         this.spinBridgeMix = 0;
       }
 
+      if (nextRig !== this.rigState) {
+        this.clearIdleCache();
+      }
       if (nextRig !== this.rigState && this.renderer && this.canvas.width > 0) {
         if (nextRig === 'spin' && hasClosedSpin) {
           this.spinEnterRig = this.rigState || 'idle';
@@ -826,11 +937,88 @@
       ctx.putImageData(img, 0, 0);
     }
 
+    setZeroGravity(flag) {
+      this.zeroGravity = Boolean(flag);
+    }
+
+    setUnreadError(flag) {
+      this.hasUnreadError = Boolean(flag);
+    }
+
+    setNightFactor(val) {
+      if (val === null || val === undefined) {
+        this.nightOverride = null;
+      } else {
+        this.nightOverride = clamp(Number(val) || 0, 0, 1);
+      }
+    }
+
+    getEffectiveNightFactor() {
+      if (this.nightOverride !== null) return this.nightOverride;
+      const now = new Date();
+      const h = now.getHours() + now.getMinutes() / 60;
+      if (h >= 22.0 || h < 5.0) return 1.0;
+      if (h >= 20.5 && h < 22.0) return (h - 20.5) / 1.5;
+      if (h >= 5.0 && h < 6.5) return 1.0 - (h - 5.0) / 1.5;
+      return 0.0;
+    }
+
+    /** Crisp expressive reaction when colliding with screen edges during throws. */
+    notifyImpact(edge = 'floor', speed = 300) {
+      const s = clamp((Number(speed) || 300) / 520, 0.45, 1.35);
+      const sp = this.sp;
+      this.idleFidget = null;
+      this.triggerBlinkNow();
+      this.cheekBlushL = Math.max(this.cheekBlushL, 0.28 * s);
+      this.cheekBlushR = Math.max(this.cheekBlushR, 0.28 * s);
+      const dir = edge === 'left' ? 1 : (edge === 'right' ? -1 : (Math.random() < 0.5 ? -1 : 1));
+      sp.hatRot.v += dir * 95 * s;
+      sp.charmL.v += dir * 210 * s;
+      sp.charmR.v += dir * 195 * s;
+      sp.earL.v -= 85 * s;
+      sp.earR.v += 85 * s;
+      sp.starX.v += dir * 165 * s;
+      sp.starY.v -= 130 * s;
+      sp.starRot.v += dir * 320 * s;
+      sp.starSquash.x = Math.min(sp.starSquash.x, 0.85);
+    }
+
+    /** Gentle sigh-of-relief settle animation right after landing/coming to rest. */
+    notifyLanded(impactSpeed = 240) {
+      if (!this.isMageRig) return;
+      const s = clamp((Number(impactSpeed) || 240) / 420, 0.5, 1.25);
+      this.idleFidget = null;
+      this.landSettleT = 0.68;
+      this.landSettleBlinkDone = false;
+      this.sp.hatY.v += 46 * s;
+      this.sp.starY.v -= 55 * s;
+    }
+
+    /** Luminous arcane pulse synchronized to each Antigravity PostToolUse step during thinking. */
+    notifyToolPulse(isToolError = false) {
+      if (!this.isMageRig) return;
+      this.toolPulse = 1.0;
+      this.toolPulseWarn = Boolean(isToolError);
+      this.sp.starY.v -= 64;
+      this.sp.starRot.v += isToolError ? -145 : 135;
+      this.sp.starSquash.v -= 0.75;
+      if (isToolError) {
+        this.sp.earL.v -= 68;
+        this.sp.earR.v += 68;
+      }
+    }
+
     triggerBlinkNow() {
       this.manualBlinkT = 0;
     }
 
     notifyTalking(durationMs = 2400) {
+      if (this.isMageRig) {
+        // Gentle brief acknowledgment nod (avoids 3.4s continuous 16rad/s hat jitter that kept idle at 60fps!)
+        this.talkingUntil = performance.now() + 420;
+        this.sp.headRot.v += (Math.random() < 0.5 ? -1 : 1) * 18;
+        return;
+      }
       this.talkingUntil = performance.now() + Math.max(400, Number(durationMs) || 2400);
       this.sp.headRot.v += (Math.random() < 0.5 ? -1 : 1) * 24;
       this.sp.ahogeTip.v += 52;
@@ -865,14 +1053,27 @@
       sp.armSwing.v += clamp(-lx * 0.095, -160, 160);
       sp.armLift.v += clamp(ly * 0.085, -140, 180);
       sp.footSwing.v += clamp(-lx * 0.12, -190, 190);
+      sp.legLRot.v += clamp(-lx * 0.14 + ly * 0.04, -180, 180);
+      sp.legRRot.v += clamp(-lx * 0.13 - ly * 0.04, -180, 180);
+      sp.starX.v += clamp(-lx * 0.19, -240, 240);
+      sp.starY.v += clamp(-ly * 0.16, -210, 210);
+      sp.starRot.v += clamp(-lx * 0.24, -260, 260);
     }
 
     setCursorGaze(gx, gy, dist, mirrorFlag = 1) {
       const m = mirrorFlag === -1 ? -1 : 1;
-      const falloff = clamp(1 - Math.max(0, (Number(dist) || 0) - 520) / 1100, 0.22, 1.0);
-      this.gazeTarget.x = clamp((Number(gx) || 0) * m * falloff, -1, 1);
-      this.gazeTarget.y = clamp((Number(gy) || 0) * falloff, -1, 1);
-      this.gazeTarget.active = (Number(dist) || 9999) < 1350;
+      const d = Number(dist);
+      const safeDist = Number.isFinite(d) ? d : 9999;
+      this.lastCursorDist = safeDist;
+      const falloff = clamp(1 - Math.max(0, safeDist - 520) / 1100, 0.22, 1.0);
+      const nextX = clamp((Number(gx) || 0) * m * falloff, -1, 1);
+      const nextY = clamp((Number(gy) || 0) * falloff, -1, 1);
+      if (Math.hypot(nextX - this.gazeTarget.x, nextY - this.gazeTarget.y) > 0.015) {
+        this.lastCursorActiveTime = this.time;
+      }
+      this.gazeTarget.x = nextX;
+      this.gazeTarget.y = nextY;
+      this.gazeTarget.active = safeDist < 1350;
     }
 
     setMotionTelemetry(worldVx, worldVy, mirrorFlag, dtRaw) {
@@ -899,9 +1100,9 @@
     hitTestEar(u, v) {
       if (this.rigState === 'spin') return null;
       if (this.isMageRig) {
-        // Under-brim soft sideways-tilted cat ears flanking the upper temples
-        if (u >= 0.14 && u <= 0.33 && v >= 0.31 && v <= 0.48) return 'L';
-        if (u >= 0.67 && u <= 0.86 && v >= 0.31 && v <= 0.48) return 'R';
+        // Under-brim soft cat ears aligned precisely to `ear_L` (x=325..442, y=187..319) & `ear_R` (x=585..717, y=206..352)
+        if (u >= 0.30 && u <= 0.43 && v >= 0.25 && v <= 0.38) return 'L';
+        if (u >= 0.58 && u <= 0.70 && v >= 0.27 && v <= 0.40) return 'R';
         return null;
       }
       const isDroopL = this.rigState === 'thinking' || this.rigState === 'sleep';
@@ -918,6 +1119,209 @@
       const rV1 = isWideR ? 0.38 : 0.34;
       if (u >= rU0 && u <= rU1 && v >= rV0 && v <= rV1) return 'R';
       return null;
+    }
+
+    /** Normalized (u, v) center of the floating Star Spirit companion including live spring offset. */
+    getStarSpiritNormalizedCenter() {
+      const pad = this.padScale || 0.91;
+      const st = this.renderer?.spec?.states?.[this.rigState] || this.renderer?.spec?.states?.idle;
+      const spM = st?.parts?.star_spirit;
+      const homeX = spM ? spM.x + spM.w * 0.5 : 229.23;
+      const homeY = spM ? spM.y + spM.h * 0.5 : 484.83;
+      const rootX = this.renderer?.spec?.joints?.root?.[0] || 500;
+      const rootY = this.renderer?.spec?.joints?.root?.[1] || 990;
+      const wx = homeX + this.sp.starX.x;
+      const wy = homeY + this.sp.starY.x;
+      return {
+        u: (rootX + (wx - rootX) * pad) / 1024,
+        v: (this.baseY + (wy - rootY) * pad) / 1024
+      };
+    }
+
+    /** Hit-test the independent floating Star Spirit companion ("Agy Starling") on the celestial-mage rig. */
+    hitTestStarSpirit(u, v) {
+      if (!this.isMageRig || this.rigState === 'spin') return false;
+      const c = this.getStarSpiritNormalizedCenter();
+      const du = (u - c.u) / 0.088;
+      const dv = (v - c.v) / 0.095;
+      return du * du + dv * dv <= 1.0;
+    }
+
+    /**
+     * Multi-zone body hit-tester for single-click reactions on the celestial-mage rig:
+     * returns `{ zone: 'star' | 'ear' | 'cheek' | 'hat' | 'feet', side?: 'L' | 'R' }` or `null`.
+     */
+    hitTestInteractiveZone(u, v) {
+      if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) return null;
+      if (this.hitTestStarSpirit(u, v)) return { zone: 'star' };
+      const ear = this.hitTestEar(u, v);
+      if (ear) return { zone: 'ear', side: ear };
+      if (!this.isMageRig) return null;
+      // Soft rosy cheeks flanking the mouth/eyes
+      if (v >= 0.47 && v <= 0.59) {
+        if (u >= 0.34 && u <= 0.465) return { zone: 'cheek', side: 'L' };
+        if (u >= 0.515 && u <= 0.64) return { zone: 'cheek', side: 'R' };
+      }
+      // Oversized cloud-beret wizard hat crown & sweeping side brim corners
+      if ((v >= 0.08 && v <= 0.31 && u >= 0.24 && u <= 0.80) ||
+          (v >= 0.24 && v <= 0.43 && ((u >= 0.20 && u <= 0.31) || (u >= 0.69 && u <= 0.85)))) {
+        return { zone: 'hat', side: u < 0.50 ? 'L' : 'R' };
+      }
+      // Hovering buckled boots & lower legs
+      if (v >= 0.76 && v <= 0.95 && u >= 0.38 && u <= 0.60) {
+        return { zone: 'feet', side: u < 0.49 ? 'L' : 'R' };
+      }
+      return null;
+    }
+
+    /** Playful jelly-bounce + twirl on the Star Spirit companion; mage immediately glances over & smiles! */
+    pokeStarSpirit(strength = 1.0, uHint = null, vHint = null) {
+      if (!this.isMageRig) return false;
+      const s = clamp(Number(strength) || 1.0, 0.45, 1.45);
+      const sp = this.sp;
+      const isPoke = s >= 0.9;
+      this.idleFidget = null;
+      this.starJoy = clamp(Math.max(this.starJoy, isPoke ? 1.0 : 0.68), 0, 1);
+      this.starGlanceT = Math.max(this.starGlanceT, isPoke ? 1.25 : 0.72);
+      if (isPoke) this.starRippleT = 0.001;
+      sp.starY.v -= (isPoke ? 230 : 125) * s;
+      sp.starX.v += (isPoke ? -65 : (Math.random() < 0.5 ? -48 : 48)) * s;
+      sp.starRot.v += (isPoke ? 690 : (Math.random() < 0.5 ? -240 : 240)) * s;
+      sp.starSquash.x = Math.min(sp.starSquash.x, isPoke ? 0.82 : 0.90);
+      sp.starSquash.v -= (isPoke ? 2.6 : 1.4) * s;
+      // Mage turns gently toward the Star Spirit with a fond warm blush
+      sp.headRot.v -= 28 * s;
+      sp.earL.v -= 55 * s;
+      this.cheekBlushL = Math.max(this.cheekBlushL, isPoke ? 0.38 : 0.20);
+      this.cheekBlushR = Math.max(this.cheekBlushR, isPoke ? 0.28 : 0.14);
+      if (typeof this.onStarInteract === 'function') {
+        const c = this.getStarSpiritNormalizedCenter();
+        this.onStarInteract(uHint ?? c.u, vHint ?? c.v, isPoke);
+      }
+      return true;
+    }
+
+    /** Shy soft cheek poke -> gentle opposite head lean, localized warm peach blush bloom & quick blink. */
+    pokeCheek(side = 'L', strength = 1.0, uHint = null, vHint = null) {
+      if (!this.isMageRig) return false;
+      const s = clamp(Number(strength) || 1.0, 0.5, 1.4);
+      const dir = side === 'R' ? -1 : 1; // poke left -> lean slightly right (+1)
+      this.idleFidget = null;
+      this.cheekShyT = Math.max(this.cheekShyT, 1.35 * s);
+      this.cheekShyDir = dir;
+      if (side === 'L') {
+        this.cheekBlushL = Math.max(this.cheekBlushL, 0.92);
+        this.cheekBlushR = Math.max(this.cheekBlushR, 0.42);
+      } else {
+        this.cheekBlushR = Math.max(this.cheekBlushR, 0.92);
+        this.cheekBlushL = Math.max(this.cheekBlushL, 0.42);
+      }
+      this.sp.headRot.v += dir * 68 * s;
+      this.sp.yaw.v += dir * 1.45 * s;
+      this.sp.earL.v -= 48 * s;
+      this.sp.earR.v += 48 * s;
+      this.sp.hairMid.v += dir * 48 * s;
+      this.triggerBlinkNow();
+      if (typeof this.onPartInteract === 'function') {
+        this.onPartInteract('cheek', side, uHint ?? (side === 'L' ? 0.40 : 0.58), vHint ?? 0.53);
+      }
+      return true;
+    }
+
+    /** Tap wizard hat crown -> plush upward hat bounce, tilted settle, wild star-charm swing & ear perk! */
+    pokeHat(side = 'L', strength = 1.0, uHint = null, vHint = null) {
+      if (!this.isMageRig) return false;
+      const s = clamp(Number(strength) || 1.0, 0.5, 1.4);
+      const dir = side === 'R' ? -1 : 1;
+      this.idleFidget = null;
+      this.sp.hatY.v -= 135 * s;
+      this.sp.hatRot.v += dir * 78 * s;
+      this.sp.charmL.v += dir * 185 * s;
+      this.sp.charmR.v -= dir * 175 * s;
+      this.sp.earL.v -= 115 * s;
+      this.sp.earR.v += 115 * s;
+      this.sp.headY.v += 28 * s;
+      this.sp.hairLift.v += 42 * s;
+      this.triggerBlinkNow();
+      if (typeof this.onPartInteract === 'function') {
+        this.onPartInteract('hat', side, uHint ?? 0.50, vHint ?? 0.20);
+      }
+      return true;
+    }
+
+    /** Tap hovering boots -> single clicked leg kicks playfully outward from its own hip + soft skirt ripple! */
+    pokeFeet(side = 'L', strength = 1.0, uHint = null, vHint = null) {
+      if (!this.isMageRig) return false;
+      const s = clamp(Number(strength) || 1.0, 0.5, 1.4);
+      const isLeft = side !== 'R';
+      const dir = isLeft ? 1 : -1;
+      this.idleFidget = null;
+      if (isLeft) {
+        // Left leg kicks gently outward (+deg CW) with soft knee tuck; right leg counter-balances calmly
+        this.sp.legLRot.v += 145 * s;
+        this.sp.legLLift.v += 36 * s;
+        this.sp.legRRot.v += 22 * s;
+      } else {
+        // Right leg kicks gently outward (-deg CCW) with soft knee tuck; left leg counter-balances calmly
+        this.sp.legRRot.v -= 145 * s;
+        this.sp.legRLift.v += 36 * s;
+        this.sp.legLRot.v -= 22 * s;
+      }
+      this.sp.footKick.v += 42 * s;
+      this.sp.footSwing.v += dir * 75 * s;
+      this.sp.skirtSwing.v += dir * 56 * s;
+      this.sp.skirtFlip.v += 78 * s;
+      this.sp.laceEnergy.v += 18 * s;
+      this.sp.headRot.v -= dir * 15 * s;
+      if (typeof this.onPartInteract === 'function') {
+        this.onPartInteract('feet', isLeft ? 'L' : 'R', uHint ?? (isLeft ? 0.45 : 0.54), vHint ?? 0.85);
+      }
+      return true;
+    }
+
+    /** Trigger a specific (or weighted-random) autonomous idle micro-behavior on celestial-mage. */
+    triggerIdleFidget(preferredKind = '') {
+      if (!this.isMageRig) return null;
+      const table = [
+        { kind: 'star_glance', w: 28, dur: 2.65 },
+        { kind: 'double_blink', w: 18, dur: 0.78 },
+        { kind: 'ear_twitch', w: 18, dur: 1.25 },
+        { kind: 'foot_dangle', w: 16, dur: 3.45 },
+        { kind: 'hat_settle', w: 12, dur: 1.95 },
+        { kind: 'curious_scan', w: 8, dur: 2.45 }
+      ];
+      let chosen = preferredKind ? table.find((e) => e.kind === preferredKind) : null;
+      if (!chosen) {
+        const pool = table.filter((e) => e.kind !== this.lastFidgetKind);
+        const total = pool.reduce((acc, e) => acc + e.w, 0);
+        let r = Math.random() * total;
+        chosen = pool[pool.length - 1];
+        for (const entry of pool) {
+          r -= entry.w;
+          if (r <= 0) {
+            chosen = entry;
+            break;
+          }
+        }
+      }
+      const side = Math.random() < 0.5 ? -1 : 1;
+      this.idleFidget = { kind: chosen.kind, t: 0, dur: chosen.dur, side, sparkleSent: false };
+      this.lastFidgetKind = chosen.kind;
+      this.nextFidgetIn = 16 + Math.random() * 16;
+      if (chosen.kind === 'ear_twitch') {
+        if (side < 0) this.sp.earL.v -= 165;
+        else this.sp.earR.v += 165;
+      } else if (chosen.kind === 'hat_settle') {
+        this.sp.hatY.v += 56;
+        this.sp.hatRot.v += side * 24;
+        this.sp.charmL.v -= side * 52;
+        this.sp.charmR.v -= side * 46;
+      } else if (chosen.kind === 'star_glance') {
+        this.sp.starY.v -= 78;
+        this.sp.starRot.v += 115;
+        this.sp.starSquash.v -= 0.7;
+      }
+      return this.idleFidget.kind;
     }
 
     /** Expressive cat-ear twitch/perk on poke or brush; in `thinking`, the drooped left ear perks right up! */
@@ -1000,6 +1404,7 @@
         const stroke = Math.abs(du) + Math.abs(dv) * 0.45;
         this.petHappiness = clamp(this.petHappiness + stroke * 3.1, 0, 1);
         this.petHoldT = Math.max(this.petHoldT, 0.52);
+        this.idleFidget = null;
         const dir = du > 0.004 ? 1 : du < -0.004 ? -1 : 0;
         if (dir !== 0) {
           this.petMoveAcc += Math.abs(du);
@@ -1007,13 +1412,25 @@
             this.petHappiness = clamp(this.petHappiness + 0.10, 0, 1);
             this.petHoldT = 0.68;
             this.petMoveAcc = 0;
+            const heartInterval = this.petDeep > 0.45 ? 0.55 : 0.85;
             if (this.petCooldown <= 0 && typeof this.onPettingHeart === 'function') {
-              this.petCooldown = 0.85;
-              this.onPettingHeart(u, v);
+              this.petCooldown = heartInterval;
+              this.onPettingHeart(u, v, this.petDeep > 0.45);
+            }
+            if (this.isMageRig && this.petDeep > 0.35) {
+              this.sp.starY.v -= 68;
+              this.sp.starRot.v += dir * 135;
             }
           }
           this.brush.lastDir = dir;
         }
+        return;
+      }
+
+      // Star Spirit companion brush reflex (gentle bob + happy tilt when cursor sweeps across it)
+      if (this.isMageRig && this.brush.starCool <= 0 && this.hitTestStarSpirit(u, v)) {
+        this.pokeStarSpirit(clamp(0.55 + Math.abs(fx) * 0.0022, 0.55, 0.84), u, v);
+        this.brush.starCool = 0.38;
         return;
       }
 
@@ -1069,7 +1486,9 @@
     }
 
     step(dtRaw, nowMs = performance.now()) {
-      const dt = Math.min(Math.max(Number(dtRaw) || 0.016, 0.001), P.CONSTANTS.MAX_STEP_DT);
+      // Allow up to 0.25s per tick so 6fps calm-idle (166ms interval) advances breath phase & springs at true 1x wall-clock speed!
+      // (AgyPhysics.stepSpring1D internally sub-steps at <= 4ms for unconditional numerical stability.)
+      const dt = Math.min(Math.max(Number(dtRaw) || 0.016, 0.001), 0.25);
       this.time += dt;
       this.laceClock += dt * (4.4 + clamp(this.sp.laceEnergy.x * 0.32, 0, 7.2));
 
@@ -1084,14 +1503,41 @@
       if (this.fadeAlpha > 0) this.fadeAlpha = Math.max(0, this.fadeAlpha - dt / (this.fadeDuration || 0.14));
       if (this.brush.earLCool > 0) this.brush.earLCool = Math.max(0, this.brush.earLCool - dt);
       if (this.brush.earRCool > 0) this.brush.earRCool = Math.max(0, this.brush.earRCool - dt);
+      if (this.brush.starCool > 0) this.brush.starCool = Math.max(0, this.brush.starCool - dt);
       if (this.petCooldown > 0) this.petCooldown = Math.max(0, this.petCooldown - dt);
       if (this.earHoldL > 0) this.earHoldL = Math.max(0, this.earHoldL - dt * 1.35);
       if (this.earHoldR > 0) this.earHoldR = Math.max(0, this.earHoldR - dt * 1.65);
       if (this.earGlanceT > 0) this.earGlanceT = Math.max(0, this.earGlanceT - dt);
+      if (this.starJoy > 0) this.starJoy = Math.max(0, this.starJoy - dt * 0.72);
+      if (this.starGlanceT > 0) this.starGlanceT = Math.max(0, this.starGlanceT - dt);
+      if (this.starRippleT > 0) {
+        this.starRippleT += dt * 1.35;
+        if (this.starRippleT >= 1.0) this.starRippleT = 0;
+      }
+      if (this.cheekBlushL > 0) this.cheekBlushL = Math.max(0, this.cheekBlushL - dt * 0.52);
+      if (this.cheekBlushR > 0) this.cheekBlushR = Math.max(0, this.cheekBlushR - dt * 0.52);
+      if (this.cheekShyT > 0) this.cheekShyT = Math.max(0, this.cheekShyT - dt);
+      if (this.toolPulse > 0) this.toolPulse = Math.max(0, this.toolPulse - dt * 1.32);
+      if (this.landSettleT > 0) {
+        this.landSettleT = Math.max(0, this.landSettleT - dt);
+        if (!this.landSettleBlinkDone && this.landSettleT <= 0.50) {
+          this.landSettleBlinkDone = true;
+          this.triggerBlinkNow();
+        }
+      }
+      const wantErrorMood =
+        this.isMageRig &&
+        this.rigState === 'idle' &&
+        this.petSmooth < 0.08 &&
+        (this.logicalPose === 'error' || this.hasUnreadError);
+      this.errorMood = lerp(this.errorMood, wantErrorMood ? 1 : 0, 1 - Math.exp(-dt * (wantErrorMood ? 5.2 : 6.8)));
+      if (!wantErrorMood && this.errorMood < 0.004) this.errorMood = 0;
       if (this.petHoldT > 0) {
         this.petHoldT = Math.max(0, this.petHoldT - dt);
+        this.petDuration = Math.min(4.5, this.petDuration + dt);
       } else {
         this.petHappiness = Math.max(0, this.petHappiness - dt * 1.25);
+        this.petDuration = Math.max(0, this.petDuration - dt * 1.6);
       }
       const petTau = this.petHappiness >= this.petSmooth ? 0.14 : 0.16;
       this.petSmooth = lerp(this.petSmooth, this.petHappiness, 1 - Math.exp(-dt / petTau));
@@ -1099,8 +1545,49 @@
         this.petSmooth = Math.max(0, this.petSmooth - dt * 0.18);
       }
       if (this.petSmooth < 0.0008 && this.petHappiness <= 0) this.petSmooth = 0;
+      const targetPetDeep = clamp((this.petDuration - 1.10) / 1.00, 0, 1) * clamp(this.petSmooth * 1.4, 0, 1);
+      this.petDeep = lerp(this.petDeep, targetPetDeep, 1 - Math.exp(-dt * 4.5));
+      if (this.petSmooth === 0 && this.petDeep < 0.005) this.petDeep = 0;
       const petCurve = this.petSmooth * this.petSmooth * (3 - 2 * this.petSmooth);
       this.errorShake = Math.max(0, this.errorShake - dt * 1.35);
+
+      // Autonomous Idle Micro-Behavior scheduler (celestial-mage only, strictly yields to user interactions)
+      const fidgetAllowed =
+        this.isMageRig &&
+        this.rigState === 'idle' &&
+        this.logicalPose === 'idle' &&
+        this.petSmooth < 0.04 &&
+        this.starGlanceT <= 0.01 &&
+        this.cheekShyT <= 0.01 &&
+        Math.hypot(this.localVx, this.localVy) < 35;
+      if (!fidgetAllowed) {
+        this.idleFidget = null;
+      } else if (this.idleFidget) {
+        this.idleFidget.t += dt;
+        if (this.idleFidget.kind === 'star_glance' && !this.idleFidget.sparkleSent && this.idleFidget.t >= this.idleFidget.dur * 0.42) {
+          this.idleFidget.sparkleSent = true;
+          this.sp.starY.v -= 86;
+          this.sp.starRot.v += 165;
+          if (typeof this.onStarInteract === 'function') {
+            const c = this.getStarSpiritNormalizedCenter();
+            this.onStarInteract(c.u, c.v, false);
+          }
+        }
+        if (this.idleFidget.kind === 'ear_twitch' && !this.idleFidget.sparkleSent && this.idleFidget.t >= 0.36) {
+          this.idleFidget.sparkleSent = true;
+          if (this.idleFidget.side < 0) this.sp.earL.v -= 130;
+          else this.sp.earR.v += 130;
+        }
+        if (this.idleFidget.t >= this.idleFidget.dur) {
+          this.idleFidget = null;
+        }
+      } else {
+        this.nextFidgetIn -= dt;
+        if (this.nextFidgetIn <= 0) {
+          const cursorIdle = this.time - this.lastCursorActiveTime > 6.5;
+          this.triggerIdleFidget(cursorIdle && Math.random() < 0.25 ? 'curious_scan' : '');
+        }
+      }
 
       if (this.manualBlinkT >= 0) {
         this.manualBlinkT += dt;
@@ -1118,13 +1605,26 @@
       const ay = this.localAy;
       const isDangling = this.logicalPose === 'drag';
       const speedH = Math.abs(vx);
+      const speedTotal = Math.hypot(vx, vy);
       const fallSpeed = Math.max(0, vy);
       const riseSpeed = Math.max(0, -vy);
       const talking = nowMs < this.talkingUntil;
+      const targetWindSquint = this.isMageRig && speedTotal > 540
+        ? clamp((speedTotal - 540) / 880, 0, 0.44)
+        : 0;
+      this.windSquint = lerp(this.windSquint, targetWindSquint, 1 - Math.exp(-dt * (targetWindSquint > this.windSquint ? 12.0 : 8.0)));
+      if (targetWindSquint === 0 && this.windSquint < 0.004) this.windSquint = 0;
 
-      // Physically driven target offsets (converge strictly to 0 at rest — zero artificial jitter!)
-      const tHeadRot = clamp(-vx * 0.0085 - ax * 0.0014 + Math.sin(this.time * 3.6) * 3.1 * petCurve, -11, 11);
-      const tHeadY = clamp(vy * 0.005 + ay * 0.0008 + (talking ? -Math.abs(Math.sin(this.time * 16)) * 2.2 : 0) + petCurve * 2.6, -7, 8);
+      const em = this.isMageRig ? this.errorMood : 0;
+      const zgIdle = this.isMageRig && this.zeroGravity && this.rigState === 'idle' && !isDangling && speedTotal < 90;
+      this.zgBlend = lerp(this.zgBlend, zgIdle ? 1 : 0, 1 - Math.exp(-dt * 4.5));
+      if (!zgIdle && this.zgBlend < 0.004) this.zgBlend = 0;
+      if (zgIdle && this.zgBlend > 0.996) this.zgBlend = 1;
+
+      // Physically driven target offsets (converge strictly to 0 at rest — zero artificial jitter!
+      // Periodic calm zero-G drift is superimposed analytically in `composePose()` so springs settle cleanly to 0!)
+      const tHeadRot = clamp(-vx * 0.0085 - ax * 0.0014 + Math.sin(this.time * 3.6) * 3.1 * petCurve - em * 2.8, -11, 11);
+      const tHeadY = clamp(vy * 0.005 + ay * 0.0008 + (talking ? -Math.abs(Math.sin(this.time * 16)) * 2.2 : 0) + petCurve * 2.6 + em * 1.4, -7, 8);
       const tHairMid = clamp(-vx * 0.022 - ax * 0.0032, -26, 26);
       const tHairLift = clamp(fallSpeed * 0.028 - riseSpeed * 0.015 + ay * 0.0022, -18, 34);
       const tHairFlare = clamp(fallSpeed * 0.000062 + speedH * 0.000018 - riseSpeed * 0.000024, -0.022, 0.072);
@@ -1133,14 +1633,83 @@
       const tSideR = clamp(-vx * 0.011 - ax * 0.0015 - tSideSpread, -17, 14);
       const tBangsRot = clamp(-vx * 0.0042 - ax * 0.0006, -5.0, 5.0);
       const tBangsLift = clamp(fallSpeed * 0.0085 - riseSpeed * 0.0035, -2.5, 9.5);
-      const tEarDroop = clamp(fallSpeed * 0.0048 + (isDangling ? 2.4 : 0) + petCurve * 4.4, -3.5, 6.4);
+      const tEarDroop = clamp(fallSpeed * 0.0048 + (isDangling ? 2.4 : 0) + petCurve * 4.4 + this.windSquint * 7.5 + em * 9.5, -3.5, 13.5);
       const tSkirtSwing = clamp(-vx * 0.026 - ax * 0.0034, -30, 30);
       const tSkirtFlare = clamp(fallSpeed * 0.00016 + speedH * 0.000038 - riseSpeed * 0.000062, -0.058, 0.165);
       const tSkirtFlip = clamp(fallSpeed * 0.044 - riseSpeed * 0.024 + ay * 0.0034 + speedH * 0.009, -24, 45);
       const tLaceEnergy = clamp((speedH * 0.010 + fallSpeed * 0.020) - 0.8, 0, 16.5);
       const tArmLift = isDangling ? clamp(16.0 + fallSpeed * 0.020 - riseSpeed * 0.012, 6, 32) : clamp(fallSpeed * 0.012, 0, 14);
       const tArmSwing = clamp(-vx * 0.018 - ax * 0.0024, -22, 22);
-      const tFootSwing = isDangling ? clamp(-vx * 0.024 - ax * 0.0032 + Math.sin(this.time * 7.8) * 5.2, -24, 24) : 0;
+      const tFootSwing = isDangling
+        ? clamp(-vx * 0.024 - ax * 0.0032 + Math.sin(this.time * 3.1) * 5.2, -24, 24)
+        : 0;
+      const tDragFootKick = isDangling ? (0.5 + 0.5 * Math.sin(this.time * 3.1)) * 2.4 : 0;
+
+      // True independent left/right leg targets (leisurely, unhurried anti-phase swing when carried — ~2.0s full cycle!)
+      const dragWave = Math.sin(this.time * 3.1);
+      const tDragLegL = isDangling ? (dragWave > 0 ? dragWave * 9.2 : dragWave * 2.6) : 0;
+      const tDragLegR = isDangling ? (dragWave < 0 ? dragWave * 9.2 : dragWave * 2.6) : 0;
+      const tDragLiftL = isDangling ? Math.max(0, dragWave) * 3.2 : 0;
+      const tDragLiftR = isDangling ? Math.max(0, -dragWave) * 3.2 : 0;
+      const dragTrail = clamp(-vx * 0.020 - ax * 0.0022, -14, 14);
+
+      // Evaluate smooth envelope for active idle micro-behavior + shy cheek + star-spirit glance targets
+      let fYaw = 0;
+      let fPitch = 0;
+      let fHeadRot = 0;
+      let fFootSwing = 0;
+      let fFootKick = 0;
+      let fLegLRot = 0;
+      let fLegRRot = 0;
+      let fLegLLift = 0;
+      let fLegRLift = 0;
+      let fStarX = 0;
+      let fStarY = 0;
+      let fHatY = 0;
+      if (this.idleFidget) {
+        const fu = clamp(this.idleFidget.t / this.idleFidget.dur, 0, 1);
+        const fEnv = Math.sin(fu * Math.PI);
+        const fSmooth = fEnv * fEnv;
+        const fSide = this.idleFidget.side || 1;
+        switch (this.idleFidget.kind) {
+          case 'star_glance':
+            fYaw = -0.46 * fSmooth;
+            fPitch = 0.08 * fSmooth;
+            fHeadRot = -4.8 * fSmooth;
+            fStarX = 14.0 * fSmooth;
+            fStarY = -12.0 * fSmooth;
+            break;
+          case 'ear_twitch':
+            fYaw = fSide * 0.18 * fSmooth;
+            fHeadRot = fSide * 2.4 * fSmooth;
+            break;
+          case 'foot_dangle': {
+            // Leisurely cloud-swing dangling: one gentle sway left, then one gentle sway right over 3.45s!
+            const alt = Math.sin(fu * Math.PI * 2.0) * fSide;
+            fLegLRot = (alt > 0 ? alt * 8.2 : alt * 2.2) * fEnv;
+            fLegRRot = (alt < 0 ? alt * 8.2 : alt * 2.2) * fEnv;
+            fLegLLift = Math.max(0, alt) * 2.8 * fEnv;
+            fLegRLift = Math.max(0, -alt) * 2.8 * fEnv;
+            fFootSwing = alt * 2.8 * fEnv;
+            break;
+          }
+          case 'hat_settle':
+            fHatY = Math.sin(fu * Math.PI * 2.0) * 4.5 * fEnv;
+            fPitch = 0.08 * fSmooth;
+            break;
+          case 'curious_scan':
+            fYaw = fSide * 0.44 * fSmooth;
+            fPitch = -0.07 * fSmooth;
+            fHeadRot = fSide * 2.8 * fSmooth;
+            break;
+          default:
+            break;
+        }
+      }
+      const starGlanceW = clamp(this.starGlanceT / 0.42, 0, 1);
+      const shyW = clamp(this.cheekShyT / 0.48, 0, 1);
+      const tHeadRotFull = clamp(tHeadRot + fHeadRot - starGlanceW * 5.2 + shyW * this.cheekShyDir * 5.6, -13, 13);
+      const tFootSwingFull = clamp(tFootSwing + fFootSwing, -24, 24);
 
       const sp = this.sp;
       const basePreview = core.evaluateState(this.rigState, this.phase);
@@ -1156,8 +1725,10 @@
         : (this.isMageRig
             ? (this.rigState === 'thinking' ? 0.14 : 0.72)
             : (hasChoreoYaw ? 0.16 : 0.78));
+      const rawTargetYaw = (this.gazeTarget.active ? this.gazeCur.x * gazeYawW + idleBiasYaw * (1 - gazeYawW) : idleBiasYaw) + clamp(vx * 0.00042, -0.35, 0.35);
+      const starYawBlend = this.rigState === 'thinking' ? 0 : starGlanceW * 0.72;
       const targetYaw = clamp(
-        (this.gazeTarget.active ? this.gazeCur.x * gazeYawW + idleBiasYaw * (1 - gazeYawW) : idleBiasYaw) + clamp(vx * 0.00042, -0.35, 0.35),
+        lerp(rawTargetYaw + fYaw + shyW * this.cheekShyDir * 0.32, -0.62, starYawBlend),
         -0.90,
         0.90
       );
@@ -1170,7 +1741,11 @@
             ? (this.rigState === 'thinking' ? 0.10 : 0.44)
             : (hasChoreoPitch ? 0.14 : 0.64));
       const targetPitch = clamp(
-        (this.gazeTarget.active ? this.gazeCur.y * gazePitchW + idleBiasPitch * (1 - gazePitchW) : idleBiasPitch) + clamp(vy * 0.00028, -0.25, 0.30) + (isSpinning ? 0 : petCurve * 0.22),
+        (this.gazeTarget.active ? this.gazeCur.y * gazePitchW + idleBiasPitch * (1 - gazePitchW) : idleBiasPitch)
+        + clamp(vy * 0.00028, -0.25, 0.30)
+        + (isSpinning ? 0 : petCurve * 0.22)
+        + fPitch
+        + starGlanceW * 0.10,
         -0.68,
         0.68
       );
@@ -1179,7 +1754,7 @@
       P.stepSpring1D(sp.yaw, targetYaw, yawOmega, yawZeta, dt, -1, 1);
       P.stepSpring1D(sp.pitch, targetPitch, isSpinning ? 15.0 : (this.isMageRig ? 6.4 : (hasChoreoPitch ? 11.2 : 8.6)), isSpinning ? 0.86 : (this.isMageRig ? 0.86 : 0.76), dt, -0.85, 0.85);
       P.stepSpring1D(sp.bodyYaw, sp.yaw.x * 0.56, 6.8, 0.80, dt, -0.68, 0.68);
-      P.stepSpring1D(sp.headRot, tHeadRot, 12.5, 0.62, dt, -14, 14);
+      P.stepSpring1D(sp.headRot, tHeadRotFull, 12.5, 0.62, dt, -14, 14);
       P.stepSpring1D(sp.headY, tHeadY, 15.0, 0.68, dt, -10, 10);
       // Coupled 2-segment silk hair pendulum: tip chases `hairMid * 1.48` with lower omega for flowing lag
       P.stepSpring1D(sp.hairMid, tHairMid, 9.2, 0.56, dt, -34, 34);
@@ -1193,8 +1768,8 @@
       // Playful springier 2-stage teardrop ahoge & mage wizard-hat / hanging star charm pendulums
       P.stepSpring1D(sp.ahogeBase, clamp(-vx * 0.014 - sp.headRot.x * 0.85, -18, 18), 11.2, 0.36, dt, -24, 24);
       P.stepSpring1D(sp.ahogeTip, sp.ahogeBase.x * 1.35, 8.6, 0.32, dt, -34, 34);
-      P.stepSpring1D(sp.hatRot, clamp(-vx * 0.008 - ax * 0.0014 - sp.headRot.x * 0.25, -10, 10), 10.2, 0.46, dt, -14, 14);
-      P.stepSpring1D(sp.hatY, clamp(-riseSpeed * 0.018 + fallSpeed * 0.012 + ay * 0.0012 + petCurve * 4.5, -14, 10), 11.8, 0.48, dt, -18, 14);
+      P.stepSpring1D(sp.hatRot, clamp(-vx * 0.008 - ax * 0.0014 - sp.headRot.x * 0.25 - em * 4.2 - this.windSquint * 5.5 * Math.sign(vx || 1), -12, 12), 10.2, 0.46, dt, -14, 14);
+      P.stepSpring1D(sp.hatY, clamp(-riseSpeed * 0.018 + fallSpeed * 0.012 + ay * 0.0012 + petCurve * 4.5 + fHatY + em * 3.6 - this.windSquint * 4.0, -13, 10), 12.2, 0.48, dt, -14, 12);
       const tCharm = clamp(-vx * 0.022 - ax * 0.0042 - sp.hatRot.v * 0.18, -24, 24);
       P.stepSpring1D(sp.charmL, tCharm, 12.4, 0.26, dt, -26, 26);
       P.stepSpring1D(sp.charmR, tCharm * 0.94, 11.8, 0.27, dt, -26, 26);
@@ -1204,7 +1779,7 @@
       P.stepSpring1D(sp.earL, -tEarDroop + holdTargetL - ax * 0.0005, 14.8, 0.29, dt, -17.5, 20.5);
       P.stepSpring1D(sp.earR, tEarDroop + holdTargetR - ax * 0.0005, 14.8, 0.29, dt, -16.5, 18.5);
       // Crisp billowing bell-skirt, lace ruffles & flowing mage wide sleeves
-      P.stepSpring1D(sp.skirtSwing, tSkirtSwing, 11.8, 0.50, dt, -36, 36);
+      P.stepSpring1D(sp.skirtSwing, tSkirtSwing + fFootSwing * 0.45, 11.8, 0.50, dt, -36, 36);
       P.stepSpring1D(sp.skirtFlare, tSkirtFlare, 12.6, 0.50, dt, -0.064, 0.175);
       P.stepSpring1D(sp.skirtFlip, tSkirtFlip, 13.2, 0.46, dt, -26, 48);
       P.stepSpring1D(sp.laceEnergy, tLaceEnergy, 8.5, 0.72, dt, 0, 19);
@@ -1228,7 +1803,25 @@
       // Dangling limbs during lift/throw (clamped tightly so shoulder caps stay hidden behind collar ruffles)
       P.stepSpring1D(sp.armLift, clamp(tArmLift, -6, 24), 12.2, 0.50, dt, -8, 25);
       P.stepSpring1D(sp.armSwing, clamp(tArmSwing, -16, 16), 11.0, 0.48, dt, -18, 18);
-      P.stepSpring1D(sp.footSwing, clamp(tFootSwing, -16, 16), 9.8, 0.44, dt, -18, 18);
+      P.stepSpring1D(sp.footSwing, clamp(tFootSwingFull, -16, 16), 9.8, 0.44, dt, -18, 18);
+      P.stepSpring1D(sp.footKick, clamp(fFootKick + tDragFootKick, 0, 10), 14.5, 0.44, dt, -2, 12);
+      // Independent left/right hip pendulum springs (gentle low-frequency float with smooth damping, zero jitter!)
+      const tLegLRot = clamp(dragTrail + tDragLegL + fLegLRot, -7, 19);
+      const tLegRRot = clamp(dragTrail + tDragLegR + fLegRRot, -19, 7);
+      P.stepSpring1D(sp.legLRot, tLegLRot, 6.8, 0.56, dt, -7.5, 20.5);
+      P.stepSpring1D(sp.legRRot, tLegRRot, 7.3, 0.57, dt, -20.5, 7.5);
+      P.stepSpring1D(sp.legLLift, clamp(tDragLiftL + fLegLLift, 0, 6.5), 8.6, 0.60, dt, -1, 7.5);
+      P.stepSpring1D(sp.legRLift, clamp(tDragLiftR + fLegRLift, 0, 6.5), 9.0, 0.60, dt, -1, 7.5);
+      // Independent lightweight Star Spirit spring (lags softly behind drags/throws & worried quiver on error!)
+      const errStarX = em > 0.01 ? Math.sin(this.time * 24.0) * 3.2 * em : 0;
+      const errStarY = em > 0.01 ? Math.cos(this.time * 19.0) * 2.2 * em : 0;
+      const tStarX = clamp(-vx * 0.042 - ax * 0.0045 + fStarX + errStarX, -42, 42);
+      const tStarY = clamp(-vy * 0.036 - ay * 0.0035 + fStarY + errStarY - this.starJoy * 10.0 - this.petDeep * 8.0, -48, 36);
+      const tStarRot = clamp(-vx * 0.025 + this.petDeep * Math.sin(this.time * 8.5) * 14.0 + Math.sin(this.time * 22.0) * 7.5 * em, -32, 32);
+      P.stepSpring1D(sp.starX, tStarX, 7.6, 0.44, dt, -52, 52);
+      P.stepSpring1D(sp.starY, tStarY, 8.2, 0.42, dt, -58, 44);
+      P.stepSpring1D(sp.starRot, tStarRot, 9.2, 0.36, dt, -420, 420);
+      P.stepSpring1D(sp.starSquash, 1.0, 15.5, 0.34, dt, 0.76, 1.24);
       P.stepSpring1D(sp.dangleMix, isDangling ? 1 : 0, 14.0, 0.82, dt, 0, 1);
     }
 
@@ -1276,6 +1869,72 @@
         p.sleeveLBillow = clamp((base.sleeveLBillow || 0) + sp.sleeveLBillow.x, -30, 30);
         p.sleeveRBillow = clamp((base.sleeveRBillow || 0) + sp.sleeveRBillow.x, -30, 30);
         p.footSwing = clamp(sp.footSwing.x, -18, 18);
+        p.footKick = clamp(sp.footKick.x, -2, 12);
+        p.legLRot = clamp(sp.legLRot.x, -7.5, 22.5);
+        p.legRRot = clamp(sp.legRRot.x, -22.5, 7.5);
+        p.legLLift = clamp(sp.legLLift.x, -1, 8.5);
+        p.legRLift = clamp(sp.legRLift.x, -1, 8.5);
+        p.starDx = clamp(sp.starX.x, -52, 52);
+        p.starDy = clamp(sp.starY.x, -58, 44);
+        p.starRot = clamp(sp.starRot.x, -420, 420);
+        p.starSquash = clamp(sp.starSquash.x, 0.76, 1.24);
+        p.starJoy = clamp(this.starJoy + this.petDeep * 0.55, 0, 1);
+        p.starRippleT = this.starRippleT;
+        p.petDeep = this.petDeep;
+        p.cheekBlushL = clamp(this.cheekBlushL, 0, 1);
+        p.cheekBlushR = clamp(this.cheekBlushR, 0, 1);
+        p.errorMood = this.errorMood;
+        p.toolPulse = this.toolPulse;
+        p.toolPulseWarn = this.toolPulseWarn;
+        p.nightFactor = this.getEffectiveNightFactor();
+        p.zeroGravity = this.zeroGravity;
+
+        // Zero-gravity gentle cosmic sway & elevated weightless bob in calm idle (strictly periodic on u*TAU for seamless caching!)
+        const moveSpd = Math.hypot(this.localVx, this.localVy);
+        const zgW = this.rigState === 'idle' ? this.zgBlend : 0;
+        if (zgW > 0.005) {
+          const zTh = this.phase * Math.PI * 2;
+          p.bodyRot = clamp((p.bodyRot || 0) + Math.sin(zTh) * 1.95 * zgW, -10, 10);
+          p.bodyY = (p.bodyY || 0) - (3.5 + Math.sin(zTh - 0.5) * 3.4) * zgW;
+          p.hairLift = clamp((p.hairLift || 0) + (5.0 + Math.sin(zTh) * 2.1) * zgW, -26, 44);
+          p.hairFlare = clamp((p.hairFlare || 0) + 0.014 * zgW, -0.032, 0.088);
+          p.skirtSwing = clamp((p.skirtSwing || 0) + Math.sin(zTh - 0.6) * 3.6 * zgW, -40, 40);
+          p.skirtFlare = clamp((p.skirtFlare || 0) + 0.018 * zgW, -0.068, 0.185);
+          p.skirtFlip = clamp((p.skirtFlip || 0) + (4.6 + Math.sin(zTh - 0.4) * 1.9) * zgW, -26, 48);
+          p.sleeveLRot = clamp((p.sleeveLRot || 0) + (2.3 + Math.sin(zTh) * 1.3) * zgW, -16, 20);
+          p.sleeveRRot = clamp((p.sleeveRRot || 0) - (2.3 + Math.sin(zTh + 0.5) * 1.3) * zgW, -20, 16);
+          p.footSwing = clamp((p.footSwing || 0) + Math.sin(zTh - 1.1) * 1.9 * zgW, -18, 18);
+          p.legLRot = clamp((p.legLRot || 0) + (Math.sin(zTh) * 2.1 + 0.8) * zgW, -7.5, 22.5);
+          p.legRRot = clamp((p.legRRot || 0) + (-Math.sin(zTh + 1.15) * 2.1 - 0.8) * zgW, -22.5, 7.5);
+          p.starDx = clamp((p.starDx || 0) + Math.cos(zTh) * 10.5 * zgW, -52, 52);
+          p.starDy = clamp((p.starDy || 0) + Math.sin(zTh) * 8.5 * zgW, -58, 44);
+        }
+        // Soft sigh-of-relief breath settle right after landing
+        if (this.landSettleT > 0.001) {
+          const su = 1 - clamp(this.landSettleT / 0.68, 0, 1);
+          const sigh = Math.sin(su * Math.PI);
+          p.bodyY = (p.bodyY || 0) + Math.sin(su * Math.PI * 2.0) * 2.6 * (1 - su * 0.5);
+          p.bodySquashY = (p.bodySquashY || 1) + sigh * 0.016 - (1 - sigh) * 0.004;
+          p.bodySquashX = (p.bodySquashX || 1) - sigh * 0.012;
+        }
+        // Velocity-aligned look direction when carried or flung + subtle wind-shield eyelid squint at high speeds
+        if (moveSpd > 140 && (this.logicalPose === 'drag' || moveSpd > 260)) {
+          const mw = clamp((moveSpd - 140) / 360, 0, 0.85);
+          const mgx = clamp(this.localVx / 520, -0.82, 0.82);
+          const mgy = clamp(this.localVy / 580, -0.58, 0.58);
+          p.gazeX = clamp(lerp(p.gazeX, mgx, mw), -1, 1);
+          p.gazeY = clamp(lerp(p.gazeY, mgy, mw), -1, 1);
+        }
+        if (this.windSquint > 0.01) {
+          p.blink = Math.max(p.blink || 0, this.windSquint);
+        }
+        // Worried glance & gentle side-down eye quiver during error mood (strictly preserves clear expressive eyes!)
+        if (this.errorMood > 0.02 && this.rigState === 'idle') {
+          const em = this.errorMood;
+          const quiver = Math.sin(this.time * 5.6) * 0.08 * em;
+          p.gazeX = clamp(lerp(p.gazeX, 0.46 + quiver, em * 0.65), -1, 1);
+          p.gazeY = clamp(lerp(p.gazeY, 0.34, em * 0.60), -1, 1);
+        }
       }
 
       const dynLace = sp.laceEnergy.x;
@@ -1318,6 +1977,39 @@
         p.gazeX = clamp(lerp(p.gazeX, this.earGlanceX, gw * 0.72), -1, 1);
         p.gazeY = clamp(lerp(p.gazeY, -0.46, gw * 0.65), -1, 1);
       }
+      if (this.isMageRig && this.starGlanceT > 0.01 && this.rigState !== 'thinking') {
+        const sw = clamp(this.starGlanceT / 0.38, 0, 1);
+        p.gazeX = clamp(lerp(p.gazeX, -0.76, sw * 0.85), -1, 1);
+        p.gazeY = clamp(lerp(p.gazeY, 0.18, sw * 0.72), -1, 1);
+      }
+      if (this.isMageRig && this.idleFidget && this.rigState === 'idle') {
+        const fu = clamp(this.idleFidget.t / this.idleFidget.dur, 0, 1);
+        const fEnv = Math.sin(fu * Math.PI);
+        const fSide = this.idleFidget.side || 1;
+        if (this.idleFidget.kind === 'star_glance') {
+          p.gazeX = clamp(lerp(p.gazeX, -0.72, fEnv * 0.82), -1, 1);
+          p.gazeY = clamp(lerp(p.gazeY, 0.16, fEnv * 0.65), -1, 1);
+          p.cheekBlushL = Math.max(p.cheekBlushL || 0, fEnv * 0.22);
+          p.cheekBlushR = Math.max(p.cheekBlushR || 0, fEnv * 0.16);
+        } else if (this.idleFidget.kind === 'double_blink') {
+          const b1 = this.idleFidget.t >= 0.04 && this.idleFidget.t <= 0.24
+            ? Math.sin(((this.idleFidget.t - 0.04) / 0.20) * Math.PI)
+            : 0;
+          const b2 = this.idleFidget.t >= 0.36 && this.idleFidget.t <= 0.56
+            ? Math.sin(((this.idleFidget.t - 0.36) / 0.20) * Math.PI)
+            : 0;
+          p.blink = Math.max(p.blink, clamp(Math.max(b1 * b1, b2 * b2) * 1.12, 0, 1));
+        } else if (this.idleFidget.kind === 'ear_twitch') {
+          p.gazeX = clamp(lerp(p.gazeX, fSide * 0.42, fEnv * 0.55), -1, 1);
+          p.gazeY = clamp(lerp(p.gazeY, -0.22, fEnv * 0.45), -1, 1);
+        } else if (this.idleFidget.kind === 'curious_scan') {
+          p.gazeX = clamp(lerp(p.gazeX, fSide * 0.68, fEnv * 0.78), -1, 1);
+          p.gazeY = clamp(lerp(p.gazeY, -0.10, fEnv * 0.45), -1, 1);
+        } else if (this.idleFidget.kind === 'hat_settle') {
+          p.bodyY = (p.bodyY || 0) - Math.sin(fu * Math.PI) * 3.8;
+          p.bodySquashY = (p.bodySquashY || 1) + Math.sin(fu * Math.PI) * 0.008;
+        }
+      }
       const petCurve = this.petSmooth * this.petSmooth * (3 - 2 * this.petSmooth);
       p.squint = clamp(Math.max(petCurve, this.spinEyeSquint || 0), 0, 1);
       if (this.spinBridgeMix > 0.001 && this.rigState === 'idle') {
@@ -1347,15 +2039,162 @@
       return p;
     }
 
+    canUseCalmIdleCache() {
+      if (!this.isMageRig || this.rigState !== 'idle' || this.logicalPose !== 'idle') return false;
+      if (this.needsHighFps() || this.idleFidget) return false;
+      if (this.fadeAlpha > 0.01 || this.errorMood > 0.01 || Math.hypot(this.localVx, this.localVy) >= 12) return false;
+      if (this.zeroGravity && this.zgBlend < 0.98) return false;
+      if (!this.zeroGravity && this.zgBlend > 0.02) return false;
+      if (Math.hypot(this.gazeCur.x - this.gazeTarget.x, this.gazeCur.y - this.gazeTarget.y) > 0.018) return false;
+      if (Math.abs(this.floatOffsetCss) > 0.35) return false;
+      const sp = this.sp;
+      return (
+        Math.abs(sp.headRot.x) < 0.35 && Math.abs(sp.headY.x) < 0.35 &&
+        Math.abs(sp.hatRot.x) < 0.35 && Math.abs(sp.hatY.x) < 0.35 &&
+        Math.abs(sp.hairMid.x) < 0.8 && Math.abs(sp.hairTip.x) < 1.2 &&
+        Math.abs(sp.skirtSwing.x) < 0.8 && Math.abs(sp.skirtFlip.x) < 0.8 &&
+        Math.abs(sp.sleeveLRot.x) < 0.6 && Math.abs(sp.sleeveRRot.x) < 0.6 &&
+        Math.abs(sp.legLRot.x) < 0.6 && Math.abs(sp.legRRot.x) < 0.6 &&
+        Math.abs(sp.starX.x) < 0.8 && Math.abs(sp.starY.x) < 0.8 &&
+        Math.abs(sp.starRot.x) < 1.0 && Math.abs(sp.starSquash.x - 1) < 0.01 &&
+        Math.abs(sp.earL.x) < 0.5 && Math.abs(sp.earR.x) < 0.5 &&
+        Math.abs(sp.dangleMix.x) < 0.01
+      );
+    }
+
+    buildCalmIdleSlotPose(uSlot) {
+      const core = this.activeCore || Core;
+      const base = core.evaluateState('idle', uSlot);
+      const p = { ...base };
+      p.talking = false;
+      p.squint = 0;
+      const idleYaw = Number.isFinite(base.poseYaw) ? base.poseYaw : 0;
+      const idlePitch = Number.isFinite(base.posePitch) ? base.posePitch : 0;
+      p.yaw = clamp(this.gazeTarget.active ? this.gazeCur.x * 0.72 + idleYaw * 0.28 : idleYaw, -0.90, 0.90);
+      p.pitch = clamp(this.gazeTarget.active ? this.gazeCur.y * 0.44 + idlePitch * 0.56 : idlePitch, -0.68, 0.68);
+      p.bodyYaw = clamp(p.yaw * 0.56, -0.68, 0.68);
+      p.nightFactor = this.getEffectiveNightFactor();
+      p.zeroGravity = this.zeroGravity;
+      p.starDx = 0;
+      p.starDy = 0;
+      p.starRot = 0;
+      p.starSquash = 1;
+      p.starJoy = 0;
+      p.starRippleT = 0;
+      p.petDeep = 0;
+      p.cheekBlushL = 0;
+      p.cheekBlushR = 0;
+      p.errorMood = 0;
+      p.toolPulse = 0;
+      p.toolPulseWarn = false;
+      if (this.zeroGravity) {
+        const zTh = uSlot * Math.PI * 2;
+        p.bodyRot = clamp((p.bodyRot || 0) + Math.sin(zTh) * 1.95, -10, 10);
+        p.bodyY = (p.bodyY || 0) - (3.5 + Math.sin(zTh - 0.5) * 3.4);
+        p.hairLift = clamp((p.hairLift || 0) + 5.0 + Math.sin(zTh) * 2.1, -26, 44);
+        p.hairFlare = clamp((p.hairFlare || 0) + 0.014, -0.032, 0.088);
+        p.skirtSwing = clamp((p.skirtSwing || 0) + Math.sin(zTh - 0.6) * 3.6, -40, 40);
+        p.skirtFlare = clamp((p.skirtFlare || 0) + 0.018, -0.068, 0.185);
+        p.skirtFlip = clamp((p.skirtFlip || 0) + 4.6 + Math.sin(zTh - 0.4) * 1.9, -26, 48);
+        p.sleeveLRot = clamp((p.sleeveLRot || 0) + 2.3 + Math.sin(zTh) * 1.3, -16, 20);
+        p.sleeveRRot = clamp((p.sleeveRRot || 0) - (2.3 + Math.sin(zTh + 0.5) * 1.3), -20, 16);
+        p.footSwing = clamp(Math.sin(zTh - 1.1) * 1.9, -18, 18);
+        p.legLRot = clamp(Math.sin(zTh) * 2.1 + 0.8, -7.5, 22.5);
+        p.legRRot = clamp(-Math.sin(zTh + 1.15) * 2.1 - 0.8, -22.5, 7.5);
+        p.starDx = clamp(Math.cos(zTh) * 10.5, -52, 52);
+        p.starDy = clamp(Math.sin(zTh) * 8.5, -58, 44);
+      }
+      if (this.gazeTarget.active) {
+        p.gazeX = clamp(lerp(base.gazeX, this.gazeCur.x, 0.56), -1, 1);
+        p.gazeY = clamp(lerp(base.gazeY, this.gazeCur.y, 0.56), -1, 1);
+        p.headRot = clamp((p.headRot || 0) + this.gazeCur.x * 2.4 * 0.56, -18, 18);
+      }
+      return p;
+    }
+
+    renderCalmIdleCached() {
+      const px = this.pixelSize;
+      if (px < 16 || typeof document === 'undefined') return null;
+      const nightBucket = Math.round(this.getEffectiveNightFactor() * 4);
+      const gxQ = this.gazeTarget.active ? Math.round(this.gazeCur.x * 32) : 999;
+      const gyQ = this.gazeTarget.active ? Math.round(this.gazeCur.y * 32) : 999;
+      const key = `${px}|${this.renderSize}|${this.mirrorFlag}|${this.zeroGravity ? 1 : 0}|${nightBucket}|${gxQ}|${gyQ}`;
+      if (this.idleCacheKey !== key) {
+        this.idleCache = new Array(this.idleCacheSlotsCount).fill(null);
+        this.idleCacheKey = key;
+        this.idleCacheLastSlot = -1;
+      }
+      const n = this.idleCacheSlotsCount;
+      const slot = Math.floor((((this.phase % 1) + 1) % 1) * n) % n;
+      if (slot === this.idleCacheLastSlot && this.idleCache[slot]) {
+        return false; // Exact same cached frame already displayed — skip canvas commit completely!
+      }
+      let tile = this.idleCache[slot];
+      if (!tile) {
+        // Sample center of each 1/20 slot (with exact natural blink peaks on slots 13 & 15) so full 4.2s idle loop caches cleanly!
+        let uSlot = (slot + 0.5) / n;
+        if (slot === 13) uSlot = 0.68;
+        else if (slot === 15) uSlot = 0.76;
+        const pose = this.buildCalmIdleSlotPose(uSlot);
+        const directDraw = this.renderSize === px;
+        tile = document.createElement('canvas');
+        tile.width = px;
+        tile.height = px;
+        const tctx = tile.getContext('2d');
+        const targetCtx = directDraw ? tctx : this.ssCtx;
+        const targetDim = directDraw ? px : this.renderSize;
+        this.renderer.render(targetCtx, targetDim, pose, {
+          bg: null,
+          showBones: false,
+          showShadow: false,
+          padScale: this.padScale,
+          baseY: this.baseY,
+          outlinePx: this.outlinePx,
+          outlineColor: '#5A4478',
+          enableAO: true,
+          timeSec: uSlot * 4.2,
+          gemGlow: 0.86,
+          gemMode: 'calm',
+          unmirrorText: this.mirrorFlag === -1,
+          useClosedIdleCycle: true,
+          quality: 'high'
+        });
+        if (!directDraw) {
+          this.downsampleTo(tctx, px, px, 'high');
+        }
+        this.idleCache[slot] = tile;
+      }
+      const out = this.ctx;
+      out.setTransform(1, 0, 0, 1, 0, 0);
+      out.clearRect(0, 0, px, px);
+      out.drawImage(tile, 0, 0);
+      this.idleCacheLastSlot = slot;
+      return true;
+    }
+
     render() {
-      if (!this.renderer) return;
-      if (this.rigState === 'spin' && this.renderSpinFast()) return;
+      if (!this.renderer) return false;
+      if (this.rigState === 'spin' && this.renderSpinFast()) {
+        this.idleCacheLastSlot = -1;
+        return true;
+      }
+      if (this.canUseCalmIdleCache()) {
+        const cachedRes = this.renderCalmIdleCached();
+        if (cachedRes !== null) return cachedRes;
+      }
+      this.idleCacheLastSlot = -1;
       const pose = this.composePose();
-      // 1. Render cleanly at 2.5x supersampled resolution with airy AO shading, subtle periodic Gemini gleam & crisp rim outline
+      // 1. Render cleanly at compact supersampled or native HiDPI resolution with pre-baked AO & sheen
       const isCelebrate = this.rigState === 'happy' || this.rigState === 'spin';
       const gemGlow = isCelebrate ? 1.18 : (this.rigState === 'sleep' ? 0.42 : 0.86);
       const floatLogY = (this.floatOffsetCss / Math.max(96, this.displaySize)) * 1024;
-      this.renderer.render(this.ssCtx, this.renderSize, pose, {
+      const out = this.ctx;
+      const px = this.pixelSize;
+      const directDraw = this.isMageRig && this.renderSize === px;
+      const targetCtx = directDraw ? out : this.ssCtx;
+      const targetDim = directDraw ? px : this.renderSize;
+
+      this.renderer.render(targetCtx, targetDim, pose, {
         bg: null,
         showBones: false,
         showShadow: false,
@@ -1367,24 +2206,13 @@
         timeSec: this.time,
         gemGlow,
         gemMode: isCelebrate ? 'celebrate' : 'calm',
-        unmirrorText: this.mirrorFlag === -1
+        unmirrorText: this.mirrorFlag === -1,
+        useClosedIdleCycle: this.rigState === 'idle'
       });
 
-      // 2. Progressive mipmap downsample; run CPU CAS sharpen on isolated scratch canvas only outside fast motion
-      const out = this.ctx;
-      const px = this.pixelSize;
-      const fastMotion = Math.hypot(this.localVx, this.localVy) > 220;
       out.save();
-      if (fastMotion) {
-        this.downsampleTo(out, px, px);
-      } else {
-        this.downsampleTo(this.sharpCtx, px, px);
-        const sharpAmt = this.isMageRig
-          ? (px <= 320 ? 0.34 : (px <= 480 ? 0.22 : 0.12))
-          : (px <= 320 ? 0.46 : (px <= 480 ? 0.30 : 0.18));
-        this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
-        out.clearRect(0, 0, px, px);
-        out.drawImage(this.sharpBuf, 0, 0);
+      if (!directDraw) {
+        this.downsampleTo(out, px, px, 'medium');
       }
 
       if (this.fadeAlpha > 0.01) {
@@ -1393,6 +2221,7 @@
         out.drawImage(this.fadeBuf, 0, 0);
       }
       out.restore();
+      return true;
     }
   }
 

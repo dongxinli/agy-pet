@@ -182,6 +182,7 @@ body {
   width: 100%;
   height: 100%;
   pointer-events: none;
+  contain: strict;
 }
 
 .rig-canvas.hidden {
@@ -263,7 +264,6 @@ body {
 
 .status-pill.kind-running .pill-dot {
   background: #8e5cf7;
-  animation: pulse 1.8s infinite steps(12, end);
 }
 .status-pill.kind-done {
   border-color: rgba(46, 201, 135, 0.68);
@@ -278,7 +278,7 @@ body {
 }
 .status-pill.kind-error .pill-dot {
   background: #f05a72;
-  animation: pulse 1.2s infinite steps(12, end);
+  box-shadow: 0 0 0 2px rgba(240, 90, 114, 0.28);
 }
 .status-pill.kind-waiting {
   border-color: rgba(240, 174, 53, 0.72);

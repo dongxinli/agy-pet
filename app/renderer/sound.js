@@ -51,6 +51,19 @@
         this.tone(ctx, 349.23, 0.16, 0.36, 0.085, 'triangle', 293.66);
       } else if (kind === 'pop') {
         this.tone(ctx, 620, 0.0, 0.085, 0.05, 'sine', 920);
+      } else if (kind === 'star') {
+        // Delicate storybook music-box / star-chime double note
+        this.tone(ctx, 1174.66, 0.0, 0.14, 0.034, 'sine');
+        this.tone(ctx, 1567.98, 0.055, 0.20, 0.030, 'sine');
+      } else if (kind === 'hat') {
+        // Soft airy plush hat bounce
+        this.tone(ctx, 385, 0.0, 0.10, 0.038, 'triangle', 540);
+      } else if (kind === 'cheek') {
+        // Warm delicate water-drop blush tone
+        this.tone(ctx, 587.33, 0.0, 0.095, 0.030, 'sine', 740);
+      } else if (kind === 'pulse') {
+        // Whisper-soft arcane crystal shimmer on tool completion
+        this.tone(ctx, 1046.5, 0.0, 0.11, 0.022, 'sine', 1318.5);
       } else if (kind === 'bonk') {
         this.tone(ctx, 260, 0.0, 0.11, 0.055, 'sine', 135);
       }

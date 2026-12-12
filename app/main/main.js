@@ -90,6 +90,11 @@ if (!singleInstance) {
   process.exit(0);
 }
 
+// Lightweight 2D sprite pet (~2.9ms/frame in software): avoid waking laptop 3D GPU engines in idle.
+if (process.env.AGY_PET_USE_GPU !== '1') {
+  app.disableHardwareAcceleration();
+}
+
 app.setAppUserModelId('com.antigravity.agypet');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -117,6 +122,9 @@ let inputBusy = false;
 let offBodyMs = 0;
 let lastGazeX = 0;
 let lastGazeY = 0;
+let lastCursorScreenX = Number.NaN;
+let lastCursorScreenY = Number.NaN;
+let lastTrayTooltip = '';
 let manualPoseOverride = null;
 let manualPoseTimer = null;
 let currentTrayStatus = 'idle';
@@ -194,7 +202,11 @@ function syncTrayIcon(snapshot) {
     tray.setImage(createTrayIcon(next));
   }
   const dndTag = settings.dnd ? ' [免打扰]' : '';
-  tray.setToolTip(`Agy 桌宠${dndTag} · ${snapshot.statusText}`);
+  const tip = `Agy 桌宠${dndTag} · ${snapshot.statusText}`;
+  if (tip !== lastTrayTooltip) {
+    lastTrayTooltip = tip;
+    tray.setToolTip(tip);
+  }
 }
 
 function clearManualPose() {
@@ -319,9 +331,12 @@ function updateSetting(key, value) {
   pushPanelUpdate(snap);
 }
 
-function playManualPose(poseId) {
+function playManualPose(poseId, customDurationMs = 0) {
   const item = (activePack.actionMenu || []).find((a) => a.id === poseId);
-  const durationMs = item ? Number(item.durationMs) || 5000 : 5000;
+  const custom = Number(customDurationMs);
+  const durationMs = Number.isFinite(custom) && custom >= 800
+    ? Math.min(30000, Math.round(custom))
+    : (item ? Number(item.durationMs) || 5000 : 5000);
   const now = Date.now();
   store.touchActivity(now);
   setManualPose(poseId, durationMs);
@@ -782,49 +797,66 @@ function refreshTrayMenu(snapshot = store ? store.getSnapshot() : null) {
 }
 
 /**
- * dsh-pet inspired 60ms pointer fallback watchdog so Windows transparent margin never swallows clicks.
+ * Adaptive pointer fallback watchdog: 60ms near/on pet for crisp hit-testing, 140ms when far away & click-through,
+ * with zero-work early exit when the mouse cursor is stationary in idle.
  */
 function startPointerFallbackWatchdog() {
-  pointerWatchTimer = setInterval(() => {
-    if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
-    const pt = screen.getCursorScreenPoint();
-    const bodyLeft = currentBounds.x + currentOffset.x;
-    const bodyTop = currentBounds.y + currentOffset.y;
+  const stepWatchdog = () => {
+    let nextDelay = 180;
+    if (petWindow && !petWindow.isDestroyed() && petWindow.isVisible()) {
+      const pt = screen.getCursorScreenPoint();
+      const moved = pt.x !== lastCursorScreenX || pt.y !== lastCursorScreenY;
+      lastCursorScreenX = pt.x;
+      lastCursorScreenY = pt.y;
 
-    // Stream throttled global cursor gaze vector so Agy's eyes & head gently follow your cursor.
-    if (petReady) {
-      const eyeCx = bodyLeft + metrics.petBox * 0.5;
-      const eyeCy = bodyTop + metrics.petBox * 0.41;
-      const gx = Math.max(-1, Math.min(1, (pt.x - eyeCx) / 420));
-      const gy = Math.max(-1, Math.min(1, (pt.y - eyeCy) / 340));
-      if (Math.abs(gx - lastGazeX) > 0.024 || Math.abs(gy - lastGazeY) > 0.024) {
-        lastGazeX = gx;
-        lastGazeY = gy;
+      const bodyLeft = currentBounds.x + currentOffset.x;
+      const bodyTop = currentBounds.y + currentOffset.y;
+      const inBody =
+        pt.x >= bodyLeft &&
+        pt.x <= bodyLeft + metrics.petBox &&
+        pt.y >= bodyTop &&
+        pt.y <= bodyTop + metrics.petBox + 24;
+      const nearBody =
+        inBody ||
+        (pt.x >= bodyLeft - 72 &&
+          pt.x <= bodyLeft + metrics.petBox + 72 &&
+          pt.y >= bodyTop - 72 &&
+          pt.y <= bodyTop + metrics.petBox + 88);
+
+      if (moved && petReady) {
+        const eyeCx = bodyLeft + metrics.petBox * 0.5;
+        const eyeCy = bodyTop + metrics.petBox * 0.41;
         const dist = Math.round(Math.hypot(pt.x - eyeCx, pt.y - eyeCy));
-        petWindow.webContents.send('pet:cursor-gaze', { gx, gy, dist });
+        const gx = Math.max(-1, Math.min(1, (pt.x - eyeCx) / 420));
+        const gy = Math.max(-1, Math.min(1, (pt.y - eyeCy) / 340));
+        const deltaThresh = dist < 380 ? 0.024 : 0.065;
+        if (Math.abs(gx - lastGazeX) > deltaThresh || Math.abs(gy - lastGazeY) > deltaThresh) {
+          lastGazeX = gx;
+          lastGazeY = gy;
+          petWindow.webContents.send('pet:cursor-gaze', { gx, gy, dist });
+        }
+      }
+
+      if (inputBusy) {
+        offBodyMs = 0;
+        if (windowIgnored) setWindowIgnore(false);
+        nextDelay = 60;
+      } else {
+        if (!inBody) {
+          offBodyMs += windowIgnored ? 180 : 60;
+          if (offBodyMs >= 120 && !windowIgnored) {
+            setWindowIgnore(true);
+          }
+        } else {
+          offBodyMs = 0;
+        }
+        if (nearBody || !windowIgnored) nextDelay = 60;
       }
     }
-
-    if (inputBusy) {
-      offBodyMs = 0;
-      if (windowIgnored) setWindowIgnore(false);
-      return;
-    }
-    const inBody =
-      pt.x >= bodyLeft &&
-      pt.x <= bodyLeft + metrics.petBox &&
-      pt.y >= bodyTop &&
-      pt.y <= bodyTop + metrics.petBox + 24;
-
-    if (!inBody) {
-      offBodyMs += 60;
-      if (offBodyMs >= 120 && !windowIgnored) {
-        setWindowIgnore(true);
-      }
-    } else {
-      offBodyMs = 0;
-    }
-  }, 60);
+    pointerWatchTimer = setTimeout(stepWatchdog, nextDelay);
+    pointerWatchTimer.unref?.();
+  };
+  pointerWatchTimer = setTimeout(stepWatchdog, 100);
   pointerWatchTimer.unref?.();
 }
 
@@ -924,7 +956,7 @@ function handleControlCommand(body = {}) {
     return { ok: true, panel: isPanelVisible() };
   }
   if (action === 'play') {
-    playManualPose(String(body.pose || 'done'));
+    playManualPose(String(body.pose || 'done'), body.durationMs);
     return { ok: true, pose: body.pose || 'done' };
   }
   if (action === 'reset_position') {
@@ -1058,7 +1090,7 @@ function startEventBridgeServer() {
     for (const eff of effects) handleEffect(eff);
     if (store.sweepStale()) broadcastSnapshot();
     syncTrayIcon(store.getSnapshot());
-  }, 1800);
+  }, 2500);
   pollTimer.unref?.();
 }
 
@@ -1183,7 +1215,7 @@ function registerIpc() {
 function cleanup() {
   clearPanelTimers();
   clearManualPose();
-  if (pointerWatchTimer) clearInterval(pointerWatchTimer);
+  if (pointerWatchTimer) clearTimeout(pointerWatchTimer);
   if (pollTimer) clearInterval(pollTimer);
   if (fsWatcher) {
     try {

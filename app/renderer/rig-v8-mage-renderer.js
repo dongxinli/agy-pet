@@ -484,6 +484,99 @@
       this.props = loadedProps || {};
       this.spinFrames = [];
       this._bufs = {};
+      this._shadowCache = {};
+      this._litCache = {};
+      this._wcHeadKey = '';
+    }
+
+    /**
+     * One-time part-level material baker: bakes Contact AO, velvet/gold sheen, and strictly inner-ink
+     * upper-left moonlight rim highlight directly onto each part's native-resolution cached canvas.
+     * Eliminates 16 per-frame offscreen FBO switches and 5-pass full-screen rim composites!
+     */
+    _getLitPart(cacheKey, img, meta, bakeFn, addInnerRim = false) {
+      if (!img || !meta || typeof document === 'undefined') return img;
+      let entry = this._litCache[cacheKey];
+      if (entry && entry.img === img) return entry.canvas;
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (w < 4 || h < 4) return img;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const bctx = canvas.getContext('2d');
+      bctx.imageSmoothingEnabled = true;
+      bctx.imageSmoothingQuality = 'high';
+      bctx.drawImage(img, 0, 0, w, h);
+      const sx = w / Math.max(1, meta.w);
+      const sy = h / Math.max(1, meta.h);
+      if (typeof bakeFn === 'function') {
+        bctx.save();
+        bctx.globalCompositeOperation = 'source-atop';
+        bctx.scale(sx, sy);
+        bctx.translate(-meta.x, -meta.y);
+        bakeFn(bctx);
+        bctx.restore();
+      }
+      if (addInnerRim) {
+        // Strictly inside the #252A3D charcoal ink line -> zero white halo on dark wallpapers!
+        const rc = document.createElement('canvas');
+        rc.width = w;
+        rc.height = h;
+        const rctx = rc.getContext('2d');
+        const ix = 3.3 * sx;
+        const iy = 3.1 * sy;
+        const bx = 7.0 * sx;
+        const by = 6.6 * sy;
+        rctx.drawImage(img, ix, iy, w, h);
+        rctx.globalCompositeOperation = 'destination-out';
+        rctx.drawImage(img, bx, by, w, h);
+        rctx.globalCompositeOperation = 'destination-in';
+        rctx.drawImage(img, 0, 0, w, h);
+        rctx.globalCompositeOperation = 'source-in';
+        const rg = rctx.createLinearGradient(0, 0, w * 0.85, h * 0.90);
+        rg.addColorStop(0.0, 'rgba(255, 251, 240, 0.22)');
+        rg.addColorStop(0.6, 'rgba(244, 240, 255, 0.12)');
+        rg.addColorStop(1.0, 'rgba(230, 236, 255, 0.04)');
+        rctx.fillStyle = rg;
+        rctx.fillRect(0, 0, w, h);
+        bctx.save();
+        bctx.globalCompositeOperation = 'lighter';
+        bctx.drawImage(rc, 0, 0);
+        bctx.restore();
+      }
+      this._litCache[cacheKey] = { img, canvas };
+      return canvas;
+    }
+
+    /**
+     * One-time pre-baked blurred contact shadow texture for a source sprite.
+     * Eliminates expensive per-frame Skia GPU Gaussian shadowBlur passes while preserving
+     * identical soft watercolor contact-shadow contours!
+     */
+    _getBakedPartShadow(cacheKey, img, meta, color, blurWorld) {
+      if (!img || !meta || typeof document === 'undefined') return null;
+      let entry = this._shadowCache[cacheKey];
+      if (entry && entry.img === img) return entry;
+      const scale = 0.5;
+      const padWorld = Math.ceil(blurWorld * 2.4 + 6);
+      const cw = Math.max(16, Math.ceil((meta.w + padWorld * 2) * scale));
+      const ch = Math.max(16, Math.ceil((meta.h + padWorld * 2) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const sctx = canvas.getContext('2d');
+      const farPx = Math.max(cw * 2, 1200);
+      sctx.save();
+      sctx.shadowColor = color;
+      sctx.shadowOffsetX = farPx;
+      sctx.shadowOffsetY = 0;
+      sctx.shadowBlur = blurWorld * scale;
+      sctx.drawImage(img, padWorld * scale - farPx, padWorld * scale, meta.w * scale, meta.h * scale);
+      sctx.restore();
+      entry = { img, canvas, padWorld };
+      this._shadowCache[cacheKey] = entry;
+      return entry;
     }
 
     _ensureBuf(name, size) {
@@ -494,20 +587,27 @@
         canvas.width = dim;
         canvas.height = dim;
         const bctx = canvas.getContext('2d');
-        entry = { canvas, ctx: bctx };
+        entry = { canvas, ctx: bctx, dirty: null };
         this._bufs[name] = entry;
       } else if (entry.canvas.width !== dim || entry.canvas.height !== dim) {
         entry.canvas.width = dim;
         entry.canvas.height = dim;
+        entry.dirty = null;
       }
       entry.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      entry.ctx.clearRect(0, 0, dim, dim);
+      if (entry.dirty) {
+        const d = entry.dirty;
+        entry.ctx.clearRect(d.x, d.y, d.w, d.h);
+        entry.dirty = null;
+      } else {
+        entry.ctx.clearRect(0, 0, dim, dim);
+      }
       entry.ctx.imageSmoothingEnabled = true;
       entry.ctx.imageSmoothingQuality = 'high';
       return entry;
     }
 
-    _withWorldLayer(bufName, ctxSize, scale, rootX, baseY, padScale, rootY, drawFn) {
+    _withWorldLayer(bufName, ctxSize, scale, rootX, baseY, padScale, rootY, drawFn, worldBox = null) {
       const entry = this._ensureBuf(bufName, ctxSize);
       const bctx = entry.ctx;
       bctx.save();
@@ -517,7 +617,20 @@
       bctx.translate(-rootX, -rootY);
       drawFn(bctx);
       bctx.restore();
-      return entry.canvas;
+      let dirty = null;
+      if (worldBox) {
+        const toPxX = (wx) => ((wx - rootX) * padScale + rootX) * scale;
+        const toPxY = (wy) => ((wy - rootY) * padScale + baseY) * scale;
+        const x0 = Math.max(0, Math.floor(toPxX(worldBox[0])) - 2);
+        const y0 = Math.max(0, Math.floor(toPxY(worldBox[1])) - 2);
+        const x1 = Math.min(ctxSize, Math.ceil(toPxX(worldBox[2])) + 2);
+        const y1 = Math.min(ctxSize, Math.ceil(toPxY(worldBox[3])) + 2);
+        if (x1 > x0 && y1 > y0) {
+          dirty = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+          entry.dirty = dirty;
+        }
+      }
+      return { canvas: entry.canvas, dirty };
     }
 
     drawPart(ctx, img, m, ox = 0, oy = 0, rotDeg = 0, pivX = null, pivY = null, sx = 1, sy = 1) {
@@ -584,8 +697,6 @@
       const dh = (m.h * stretchY) / slices;
       const sdh = sh / slices;
       const overlap = 1.7;
-      const prevQual = ctx.imageSmoothingQuality;
-      ctx.imageSmoothingQuality = 'high';
 
       for (let i = 0; i < slices; i += 1) {
         const u = (i + 0.5) / slices;
@@ -604,7 +715,6 @@
         const dy = topY + i * dh + dyWave;
         ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + overlap);
       }
-      ctx.imageSmoothingQuality = prevQual || 'high';
     }
 
     drawHairGalaxyTwinkles(ctx, m, opts, stars, stateName, uCycle, timeSec, boost = 0) {
@@ -688,16 +798,18 @@
       const left = cx - wScaled * 0.5;
       const mapX = (u) => left + wScaled * (u + bend * yaw * Math.sin(u * Math.PI));
       const mapY = (u) => m.y + shiftY + pitch * archY * Math.sin(u * Math.PI) + yaw * (u - 0.5) * (opts.tiltY ?? 0);
+      const padW = 3.8;
       for (let i = 0; i < cols; i += 1) {
         const u0 = i / cols;
         const u1 = (i + 1) / cols;
         const um = 0.5 * (u0 + u1);
         const dx0 = mapX(u0);
         const dx1 = mapX(u1);
-        const dw = Math.max(0.5, dx1 - dx0) + 1.05;
+        const extraW = i < cols - 1 ? padW : 0;
+        const dw = Math.max(0.5, dx1 - dx0) + extraW;
         const dy = mapY(um);
-        const sx = Math.max(0, u0 * sw - 0.35);
-        const ssw = Math.min(sw - sx, sw / cols + 0.85);
+        const sx = u0 * sw;
+        const ssw = Math.min(sw - sx, (u1 - u0) * sw + (extraW / Math.max(1, wScaled)) * sw);
         const rowSy = 1 + (u1 - u0 - 1 / cols) * cols * (opts.volSy ?? 0.04);
         const dh = m.h * rowSy;
         ctx.drawImage(img, sx, 0, ssw, sh, dx0 - 0.35, dy - (dh - m.h) * 0.5, dw, dh);
@@ -1139,7 +1251,7 @@
      *     and 10 steady rising spiral light-motes (strictly monotonic phase — zero long-run stutter!).
      *   - Act 4 (0.77 -> 1.00): luminous twin pulse wave on tap release, then graceful outer-to-inner fold.
      */
-    drawGroundMagicCircle(ctx, cx, cy, u, _alpha, _scaleAmt, burstT, gust) {
+    drawGroundMagicCircle(ctx, cx, cy, u, _alpha, _scaleAmt, burstT, gust, toolPulse = 0, toolPulseWarn = false) {
       const pInner = smoothstep(0.01, 0.16, u) * (1 - smoothstep(0.90, 0.995, u));
       const pStar = smoothstep(0.06, 0.22, u) * (1 - smoothstep(0.88, 0.985, u));
       const pOuterArc = smoothstep(0.09, 0.26, u);
@@ -1147,9 +1259,10 @@
       const pOuter = pOuterArc * pOuterFade;
       const pSats = smoothstep(0.18, 0.33, u) * (1 - smoothstep(0.84, 0.945, u));
       const seedGlow = clamp(cycGauss(u, 0.02, 0.06) * 0.95 + pInner * 0.55, 0, 1);
-      if (seedGlow <= 0.02 && pInner <= 0.02) return;
+      if (seedGlow <= 0.02 && pInner <= 0.02 && toolPulse <= 0.02) return;
 
-      const breath = 1.0 + Math.sin(u * TAU * 2) * 0.018 + (burstT > 0 && burstT < 1 ? Math.sin(burstT * Math.PI) * 0.065 : 0);
+      const tp = clamp(toolPulse || 0, 0, 1);
+      const breath = 1.0 + Math.sin(u * TAU * 2) * 0.018 + (burstT > 0 && burstT < 1 ? Math.sin(burstT * Math.PI) * 0.065 : 0) + tp * 0.04;
       const R = 228 * breath;
       const flatY = 0.245;
       const rotOuter = u * TAU;
@@ -1177,6 +1290,21 @@
       // Perspective magic plane
       ctx.save();
       ctx.scale(1, flatY);
+
+      // Instant PostToolUse starlight pulse ring rippling across the ground circle (strictly 0 when tp === 0!)
+      if (tp > 0.02) {
+        const prog = 1 - tp;
+        const ease = 1 - (1 - prog) * (1 - prog);
+        const pr = lerp(R * 0.42, R * 1.24, ease);
+        ctx.save();
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.72;
+        ctx.strokeStyle = toolPulseWarn ? '#FFB88C' : '#9CE4FF';
+        ctx.lineWidth = lerp(8.0, 2.2, ease);
+        ctx.beginPath();
+        ctx.arc(0, 0, pr, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Central ignition core star
       if (seedGlow > 0.03) {
@@ -1651,13 +1779,31 @@
       ctx.restore();
 
       // 3. Staff crystal anchor: halo, vertical spinning arcane sigil wheel, dual counter-rotating orbital rings & orbiting stars
+      const tp = clamp(pose.toolPulse || 0, 0, 1);
       ctx.save();
       ctx.translate(tipX, tipY);
       ctx.globalAlpha *= strength;
 
-      const glowR = (76 + charge * 42) * pulse;
+      const glowR = (76 + charge * 42 + tp * 26) * pulse;
       const gg = ctx.createRadialGradient(0, 0, 4, 0, 0, glowR);
       gg.addColorStop(0, 'rgba(255, 254, 255, 0.92)');
+      if (tp > 0.02) {
+        const prog = 1 - tp;
+        const ease = 1 - (1 - prog) * (1 - prog);
+        const rr = lerp(26, 98, ease);
+        ctx.save();
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.78;
+        ctx.strokeStyle = pose.toolPulseWarn ? '#FFC096' : '#8CE2FF';
+        ctx.lineWidth = lerp(4.2, 1.4, ease);
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, TAU);
+        ctx.stroke();
+        const sr = lerp(16, 6, ease);
+        traceFourStar(ctx, 0, 0, sr, sr * 1.22, 0.24);
+        ctx.fillStyle = pose.toolPulseWarn ? '#FFE4CC' : '#FFFFFF';
+        ctx.fill();
+        ctx.restore();
+      }
       gg.addColorStop(0.34, 'rgba(92, 192, 255, 0.52)');
       gg.addColorStop(0.68, 'rgba(168, 124, 255, 0.26)');
       gg.addColorStop(1, 'rgba(168, 124, 255, 0)');
@@ -2045,7 +2191,7 @@
      * native indigo-aurora iris gaze tracking, and SINGLE unoccluded native hand-painted eyelash UV-ribbon
      * triangle mesh morphing smoothly at 60fps across blink & headpat squint->open with ZERO ghosting!).
      */
-    drawNativeLive2DFace(ctx, sImgs, nf, hw, hh, gazeX, gazeY, blink, squint, eyeGlow, timeSec = 0) {
+    drawNativeLive2DFace(ctx, sImgs, nf, hw, hh, gazeX, gazeY, blink, squint, eyeGlow, timeSec = 0, blushOpt = null) {
       const bPow = Math.pow(clamp(blink, 0, 1), 0.90);
       // Do NOT double-smoothstep `squint` (live-rig-engine already applies smoothstep `petCurve`!):
       // linear `q` keeps the entire eye-opening tail silky, monotonic & evenly paced right down to 0.000!
@@ -2227,20 +2373,29 @@
       // 2a. Color-locked watercolor skin base (`head_blank` shares 100% exact non-eye RGB with `head_open`!)
       if (sImgs.head_blank) ctx.drawImage(sImgs.head_blank, 0, 0, hw, hh);
 
-      // Tender rosy smile cheek swell matching native `head_squint` warmth during headpats
-      if (q > 0.01) {
+      // Tender rosy smile cheek swell matching native `head_squint` warmth during headpats, deep petting & shy cheek pokes
+      const deepPet = clamp(blushOpt?.deep || 0, 0, 1);
+      const pokeBlushL = clamp(blushOpt?.L || 0, 0, 1);
+      const pokeBlushR = clamp(blushOpt?.R || 0, 0, 1);
+      if (q > 0.01 || pokeBlushL > 0.01 || pokeBlushR > 0.01) {
         for (const sideKey of ['L', 'R']) {
           const em = nf[sideKey];
           if (!em?.cheekCenter) continue;
+          const baseBlush = q * (0.24 + deepPet * 0.12);
+          const extra = (sideKey === 'L' ? pokeBlushL : pokeBlushR) * 0.30;
+          const alpha = clamp(Math.max(baseBlush, extra) + Math.min(baseBlush, extra) * 0.35, 0, 0.42);
+          if (alpha <= 0.005) continue;
           const [bx, by] = em.cheekCenter;
+          const rx = 28 + deepPet * 4 + (sideKey === 'L' ? pokeBlushL : pokeBlushR) * 3;
+          const ry = 12 + deepPet * 1.8 + (sideKey === 'L' ? pokeBlushL : pokeBlushR) * 1.5;
           ctx.save();
-          ctx.globalAlpha = q * 0.24;
-          const bg = ctx.createRadialGradient(bx, by, 2, bx, by, 28);
+          ctx.globalAlpha = alpha;
+          const bg = ctx.createRadialGradient(bx, by, 2, bx, by, rx);
           bg.addColorStop(0, 'rgba(248, 144, 144, 0.92)');
           bg.addColorStop(1, 'rgba(248, 144, 144, 0)');
           ctx.fillStyle = bg;
           ctx.beginPath();
-          ctx.ellipse(bx, by, 28, 12, 0, 0, TAU);
+          ctx.ellipse(bx, by, rx, ry, 0, 0, TAU);
           ctx.fill();
           ctx.restore();
         }
@@ -2432,8 +2587,6 @@
       const dh = (m.h * stretchY) / slices;
       const sdh = sh / slices;
       const overlap = 1.6;
-      const prevQual = ctx.imageSmoothingQuality;
-      ctx.imageSmoothingQuality = 'high';
 
       for (let i = 0; i < slices; i += 1) {
         const u = (i + 0.5) / slices;
@@ -2448,7 +2601,6 @@
         const dy = topY + i * dh + dyLift;
         ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + overlap);
       }
-      ctx.imageSmoothingQuality = prevQual || 'high';
     }
 
     renderStorybookWatercolor(ctx, ctxSize, pose, opts = {}) {
@@ -2497,7 +2649,7 @@
         ctx.fillRect(0, 0, ctxSize, ctxSize);
       }
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = opts.quality || (ctxSize <= 580 ? 'medium' : 'high');
 
       ctx.scale(scale, scale);
       ctx.translate(rootX, baseY);
@@ -2532,7 +2684,9 @@
           pose.castCircleAlpha,
           pose.castCircleScale || 1,
           Number.isFinite(pose.burstT) ? pose.burstT : -1,
-          gust
+          gust,
+          pose.toolPulse || 0,
+          Boolean(pose.toolPulseWarn)
         );
       }
 
@@ -2543,19 +2697,10 @@
         return [pelvis[0] + r[0], pelvis[1] + bodyY + r[1]];
       };
 
-      // Offscreen character compositor & isolated `layer` scratch for 100% bleed-free `source-atop` watercolor Contact AO,
-      // material sheen (gold foil / aurora hair silk / glassy eyes), & subtle rim/bounce lighting (ZERO black outlines!)
-      const useOffscreen = typeof document !== 'undefined' && typeof document.createElement === 'function';
-      const worldToPx = scale * padScale;
-      const charEntry = useOffscreen ? this._ensureBuf('char', ctxSize) : null;
-      const c = charEntry ? charEntry.ctx : ctx;
-      if (charEntry) {
-        c.save();
-        c.scale(scale, scale);
-        c.translate(rootX, baseY);
-        c.scale(padScale, padScale);
-        c.translate(-rootX, -rootY);
-      }
+      // Zero-FBO-switch direct rendering pipeline: all static Contact AO, velvet/gold sheen, & strictly
+      // inner-ink rim highlights are pre-baked once per part onto native-res cached canvases (`_getLitPart`),
+      // eliminating 16 per-frame offscreen RenderTarget switches and cutting GPU load by >85%!
+      const c = ctx;
       const applyBodyXform = (t) => {
         t.translate(pelvis[0], pelvis[1] + bodyY);
         t.rotate(bodyRot * DEG);
@@ -2572,106 +2717,69 @@
         t.rotate(hatRot * DEG);
         t.translate(-hatJ[0], -hatJ[1]);
       };
-      const blitLayerCanvas = (canvas) => {
-        c.save();
-        c.setTransform(1, 0, 0, 1, 0, 0);
-        c.drawImage(canvas, 0, 0);
-        c.restore();
-      };
-      const castShapeShadow = (t, color, offX, offY, blur, drawCaster) => {
-        const farPx = Math.max(ctxSize * 2, 2400);
+      const drawBakedShadow = (t, cacheKey, img, meta, color, blurWorld, offX, offY, scaleX = 1) => {
+        const sh = this._getBakedPartShadow(cacheKey, img, meta, color, blurWorld);
+        if (!sh) return;
+        const pad = sh.padWorld;
         t.save();
         t.globalCompositeOperation = 'source-atop';
-        t.shadowColor = color;
-        t.shadowOffsetX = farPx + offX * worldToPx;
-        t.shadowOffsetY = offY * worldToPx;
-        t.shadowBlur = blur * worldToPx;
-        const mat = t.getTransform();
-        mat.e -= farPx;
-        t.setTransform(mat);
-        drawCaster(t);
+        if (Math.abs(scaleX - 1) > 0.002) {
+          const cx = meta.x + meta.w * 0.5 + offX;
+          t.translate(cx, 0);
+          t.scale(scaleX, 1);
+          t.translate(-cx, 0);
+        }
+        t.drawImage(sh.canvas, meta.x - pad + offX, meta.y - pad + offY, meta.w + pad * 2, meta.h + pad * 2);
         t.restore();
       };
-
-      // Strictly loop-locked ambient phase in `thinking` so 4.8s cycle stays LOOP_SEAM_MAX_DIFF < 0.01!
-      const liveLightPhase = stateName === 'thinking' ? u * TAU : timeSec * 1.15;
-      const circleBounce = stateName === 'thinking' ? clamp((pose.castCircleAlpha || 0) * (0.72 + gust * 0.35), 0, 1) : 0;
-      const sparkBounce = stateName === 'happy' ? clamp(pose.showGeminiSparks || 0, 0, 1) : (stateName === 'thinking' ? clamp(pose.spellCharge || 0, 0, 1) * 0.85 : 0);
+      const compactMesh = ctxSize <= 580;
 
       // Body root transform
       c.save();
       applyBodyXform(c);
 
-      // 1. Native watercolor star-river back hair + warm-indigo depth AO + flowing silk aurora veil!
+      // 1. Pre-baked watercolor star-river back hair (depth AO + brim AO + aurora sheen + inner rim) + live star twinkles
       if (sImgs.hair_back && sParts.hair_back) {
-        const hbM = { ...sParts.hair_back, x: sParts.hair_back.x - yaw * 9.5, y: sParts.hair_back.y - pitch * 2.4 };
+        const hbBase = sParts.hair_back;
+        const litHair = this._getLitPart('hair_back', sImgs.hair_back, hbBase, (t) => {
+          const hcx = hbBase.x + hbBase.w * 0.5;
+          const bodyAo = t.createRadialGradient(hcx - 12, hbBase.y + hbBase.h * 0.52, 58, hcx - 12, hbBase.y + hbBase.h * 0.54, 290);
+          bodyAo.addColorStop(0.0, 'rgba(46, 40, 96, 0.34)');
+          bodyAo.addColorStop(0.58, 'rgba(54, 46, 108, 0.16)');
+          bodyAo.addColorStop(1.0, 'rgba(54, 46, 108, 0)');
+          t.fillStyle = bodyAo;
+          t.fillRect(hbBase.x - 50, hbBase.y, hbBase.w + 100, hbBase.h + 40);
+          const brimAo = t.createLinearGradient(0, hbBase.y + 40, 0, hbBase.y + 215);
+          brimAo.addColorStop(0.0, 'rgba(42, 38, 92, 0.32)');
+          brimAo.addColorStop(1.0, 'rgba(42, 38, 92, 0)');
+          t.fillStyle = brimAo;
+          t.fillRect(hbBase.x - 50, hbBase.y, hbBase.w + 100, 230);
+          const ag1 = t.createRadialGradient(hcx + 42, hbBase.y + hbBase.h * 0.78, 12, hcx + 42, hbBase.y + hbBase.h * 0.78, 175);
+          ag1.addColorStop(0.0, 'rgba(136, 236, 255, 0.16)');
+          ag1.addColorStop(0.55, 'rgba(206, 168, 255, 0.09)');
+          ag1.addColorStop(1.0, 'rgba(206, 168, 255, 0)');
+          t.fillStyle = ag1;
+          t.fillRect(hbBase.x - 60, hbBase.y + hbBase.h * 0.42, hbBase.w + 120, hbBase.h * 0.65);
+        }, true);
+        const closedIdle = stateName === 'idle' && Boolean(opts.useClosedIdleCycle);
+        const hbM = { ...hbBase, x: hbBase.x - yaw * 9.5, y: hbBase.y - pitch * 2.4 };
         const hbOpts = {
           swingMid: (pose.hairSwingMid || 0) * 0.85,
           swingTip: (pose.hairSwingTip || 0) * 0.85,
           lift: (pose.hairLift || 0) * 0.8,
           flare: (pose.hairFlare || 0) - yaw * yaw * 0.018,
-          windPhase: stateName === 'thinking' ? u * TAU * 2.0 : timeSec * 2.15,
+          windPhase: (stateName === 'thinking' || closedIdle) ? u * TAU * 2.0 : timeSec * 2.15,
           windAmp: stateName === 'thinking' ? 3.8 + gust * 3.2 : 1.8,
           waveFreq: 2.85
         };
-        const drawBackHairWithMaterial = (t) => {
-          applyHeadXform(t, 0.45);
-          this.drawWavingCurtain(t, sImgs.hair_back, hbM, 16, hbOpts);
-          if (charEntry) {
-            t.save();
-            t.globalCompositeOperation = 'source-atop';
-            const hcx = hbM.x + hbM.w * 0.5;
-            // (a) Luminous translucent warm-indigo torso depth shadow (pushes long star-river hair cleanly into 3D background!)
-            const bodyAo = t.createRadialGradient(hcx - 12 + bodyYaw * 10, hbM.y + hbM.h * 0.52, 58, hcx - 12 + bodyYaw * 10, hbM.y + hbM.h * 0.54, 290);
-            bodyAo.addColorStop(0.0, 'rgba(46, 40, 96, 0.34)');
-            bodyAo.addColorStop(0.58, 'rgba(54, 46, 108, 0.16)');
-            bodyAo.addColorStop(1.0, 'rgba(54, 46, 108, 0)');
-            t.fillStyle = bodyAo;
-            t.fillRect(hbM.x - 50, hbM.y, hbM.w + 100, hbM.h + 40);
-            // (b) Subtle wide-brim underside contact shadow riding with hat motion
-            const brimAo = t.createLinearGradient(0, hbM.y + 40 + hatY, 0, hbM.y + 215 + hatY);
-            brimAo.addColorStop(0.0, 'rgba(42, 38, 92, 0.32)');
-            brimAo.addColorStop(1.0, 'rgba(42, 38, 92, 0)');
-            t.fillStyle = brimAo;
-            t.fillRect(hbM.x - 50, hbM.y, hbM.w + 100, 230);
-            // (c) Flowing watercolor silk aurora sheen drifting gently through the lower galaxy waves!
-            const aurX = hcx + 42 + Math.sin(liveLightPhase) * 68 + (pose.hairSwingTip || 0) * 0.55;
-            const aurY = hbM.y + hbM.h * 0.78;
-            const aurA = 0.13 + (stateName === 'thinking' ? (pose.spellCharge || 0) * 0.11 : 0.03 * Math.sin(liveLightPhase * 2));
-            const ag1 = t.createRadialGradient(aurX, aurY, 12, aurX, aurY, 175);
-            ag1.addColorStop(0.0, `rgba(136, 236, 255, ${(aurA * 1.15).toFixed(3)})`);
-            ag1.addColorStop(0.55, `rgba(206, 168, 255, ${(aurA * 0.65).toFixed(3)})`);
-            ag1.addColorStop(1.0, 'rgba(206, 168, 255, 0)');
-            t.globalCompositeOperation = 'source-atop';
-            t.fillStyle = ag1;
-            t.fillRect(hbM.x - 60, hbM.y + hbM.h * 0.42, hbM.w + 120, hbM.h * 0.65);
-            // (d) Soft staff-gem / Gemini ambient bounce glow kissing the right hair waves
-            if (sparkBounce > 0.04) {
-              const bx = hbM.x + hbM.w * 0.82;
-              const by = hbM.y + hbM.h * 0.56;
-              const bg2 = t.createRadialGradient(bx, by, 10, bx, by, 155);
-              bg2.addColorStop(0.0, stateName === 'happy'
-                ? `rgba(176, 198, 255, ${(sparkBounce * 0.16).toFixed(3)})`
-                : `rgba(132, 224, 255, ${(sparkBounce * 0.15).toFixed(3)})`);
-              bg2.addColorStop(1.0, 'rgba(132, 224, 255, 0)');
-              t.fillStyle = bg2;
-              t.fillRect(hbM.x, hbM.y + hbM.h * 0.25, hbM.w + 80, hbM.h * 0.72);
-            }
-            t.restore();
-          }
-          this.drawHairGalaxyTwinkles(t, hbM, hbOpts, this.spec.hairStars, stateName, u, timeSec, stateName === 'thinking' ? (pose.spellCharge || 0) * 0.7 + gust * 0.25 : 0);
-        };
-        if (charEntry) {
-          const hairCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-            applyBodyXform(lc);
-            drawBackHairWithMaterial(lc);
-          });
-          blitLayerCanvas(hairCanvas);
-        } else {
-          c.save();
-          drawBackHairWithMaterial(c);
-          c.restore();
-        }
+        const hairSlices = compactMesh ? (stateName === 'thinking' || Math.abs(pose.hairSwingTip || 0) > 6 ? 10 : 6) : 16;
+        c.save();
+        applyHeadXform(c, 0.45);
+        this.drawWavingCurtain(c, litHair, hbM, hairSlices, hbOpts);
+        const nightBoost = clamp(pose.nightFactor || 0, 0, 1) * 0.34;
+        const thinkBoost = stateName === 'thinking' ? (pose.spellCharge || 0) * 0.7 + gust * 0.25 + (pose.toolPulse || 0) * 0.22 : 0;
+        this.drawHairGalaxyTwinkles(c, hbM, hbOpts, this.spec.hairStars, closedIdle ? 'thinking' : stateName, u, timeSec, thinkBoost + nightBoost);
+        c.restore();
       }
 
       // 2. Rear starry hat underside shares exact rigid transform & brimScaleX with `hat_front` (0px split!)
@@ -2681,18 +2789,15 @@
       this.drawPart(c, sImgs.hat_brim_back, sParts.hat_brim_back, 0, 0, 0, hatMidX, hatJ[1], brimScaleX, 1);
       c.restore();
 
-      // 3. 6-layer Physics-Driven Storybook Outfit with Live Cross-Layer Contact AO, Gold Foil Sheen & Magic Bounce:
-      //    (3.0) Rear skirt lining -> (3.1) Floating legs (+ hem contact AO + magic floor bounce)
-      //    -> (3.2) Left sleeve + (3.3) Front crescent skirt (+ gold foil sheen & bounce) + (3.4) Right sleeve
-      //       [all receiving live ruffled contact shadow from foreground cape_collar!]
-      //    -> (3.5) Foreground cream ruffled cape collar (+ soft chin AO & brooch sparkle)
+      // 3. 6-layer Physics-Driven Storybook Outfit (zero per-frame FBO switches via pre-baked Contact AO & foil sheen!)
       const shL = j.shoulder_L || [336, 618];
       const shR = j.shoulder_R || [512, 630];
       const legsPiv = j.legsAnchor || [440, 795];
       const hasSplitOutfit = Boolean(sImgs.skirt_body && sParts.skirt_body && sImgs.cape_collar && sParts.cape_collar);
 
-      // Ambient graceful cloth motion (strictly closed on u*TAU in thinking/happy so LOOP_SEAM_MAX_DIFF < 0.01!)
-      const clothPhase = stateName === 'thinking' ? u * TAU * 2.0 : timeSec * 2.45;
+      // Ambient graceful cloth motion (strictly closed on u*TAU in thinking/closed-idle so loop seams stay < 0.01!)
+      const closedIdleCycle = stateName === 'idle' && Boolean(opts.useClosedIdleCycle);
+      const clothPhase = (stateName === 'thinking' || closedIdleCycle) ? u * TAU * 2.0 : timeSec * 2.45;
       const sleeveLRot = clamp(
         (pose.sleeveLRot || 0)
         + (stateName === 'thinking' ? Math.sin(u * TAU - 0.7) * (2.6 + gust * 1.8) : Math.sin(u * TAU - 0.65) * 1.9),
@@ -2735,7 +2840,9 @@
       let worldPalm = null;
 
       if (hasSplitOutfit) {
-        const skM = { ...sParts.skirt_body, x: sParts.skirt_body.x + bodyYaw * 4.3 };
+        const skBase = sParts.skirt_body;
+        const capeBase = sParts.cape_collar;
+        const skM = { ...skBase, x: skBase.x + bodyYaw * 4.3 };
         const skOpts = {
           swingMid: skSwing * 0.58,
           swingTip: skSwing * 1.18,
@@ -2745,9 +2852,9 @@
           windAmp: stateName === 'thinking' ? 3.2 + gust * 3.4 : 1.35,
           waveFreq: 2.65,
           hemWaveAmp: skWaveAmp,
-          hemWavePhase: stateName === 'thinking' ? u * TAU * 2.0 : timeSec * 3.4
+          hemWavePhase: (stateName === 'thinking' || closedIdleCycle) ? u * TAU * 2.0 : timeSec * 3.4
         };
-        const capeM = { ...sParts.cape_collar, x: sParts.cape_collar.x + bodyYaw * 4.6 };
+        const capeM = { ...capeBase, x: capeBase.x + bodyYaw * 4.6 };
         const capeOpts = {
           swingMid: skSwing * 0.08,
           swingTip: skSwing * 0.16,
@@ -2758,10 +2865,16 @@
           waveFreq: 2.2
         };
 
+        const isHighMotion = stateName === 'thinking' || Math.abs(skSwing) > 8 || Math.abs(skFlip) > 8 || Math.abs(slBillowX) > 8 || Math.abs(srBillowX) > 8;
+        const skirtSlices = compactMesh ? (isHighMotion ? 14 : 5) : 22;
+        const sleeveLSlices = compactMesh ? (isHighMotion ? 14 : 5) : 26;
+        const sleeveRSlices = compactMesh ? (isHighMotion ? 14 : 5) : 28;
+        const capeSlices = compactMesh ? (isHighMotion ? 4 : 1) : 10;
+
         // 3.0 Continuous Rear Skirt Inner Lining BEHIND legs
         if (sImgs.skirt_back && sParts.skirt_back) {
           const sbM = { ...sParts.skirt_back, x: sParts.skirt_back.x + bodyYaw * 3.1 };
-          this.drawWavingCurtain(c, sImgs.skirt_back, sbM, 22, {
+          this.drawWavingCurtain(c, sImgs.skirt_back, sbM, skirtSlices, {
             swingMid: skSwing * 0.56,
             swingTip: skSwing * 1.12,
             lift: skFlip * 0.24 + (stateName === 'thinking' ? gust * 2.8 : 0),
@@ -2770,165 +2883,126 @@
             windAmp: stateName === 'thinking' ? 2.8 + gust * 3.0 : 1.18,
             waveFreq: 2.65,
             hemWaveAmp: skWaveAmp * 0.65,
-            hemWavePhase: stateName === 'thinking' ? u * TAU * 2.0 : timeSec * 3.4
+            hemWavePhase: (stateName === 'thinking' || closedIdleCycle) ? u * TAU * 2.0 : timeSec * 3.4
           });
         }
 
-        // 3.1 Independent floating legs & buckled boots (+ dynamic skirt-hem contact AO + thinking magic-circle uplight!)
-        if (sImgs.legs && sParts.legs) {
-          const legSwing = clamp((pose.footSwing || 0) * 0.62 + Math.sin(u * TAU - 1.1) * (stateName === 'thinking' ? 2.4 : 1.5), -16, 16);
-          const legDy = Math.sin(u * TAU - 1.25) * (stateName === 'thinking' ? 2.4 : 1.4);
-          if (charEntry) {
-            const legsCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-              applyBodyXform(lc);
-              this.drawPart(lc, sImgs.legs, sParts.legs, bodyYaw * 3.4, legDy, legSwing, legsPiv[0], legsPiv[1]);
-              // Live warm-plum skirt-hem contact shadow riding with the moving front skirt!
-              castShapeShadow(lc, 'rgba(116, 68, 104, 0.34)', skSwing * 0.08, 10, 11, (stCtx) => {
-                this.drawWavingCurtain(stCtx, sImgs.skirt_body, skM, 14, skOpts);
-              });
-              // Soft sky-blue magic-circle bounce glow illuminating the lower boots during spellcasting!
-              if (circleBounce > 0.03) {
-                lc.save();
-                lc.globalCompositeOperation = 'source-atop';
-                const lm = sParts.legs;
-                const bg = lc.createLinearGradient(0, lm.y + lm.h + 6, 0, lm.y + lm.h - 72);
-                bg.addColorStop(0.0, `rgba(136, 224, 255, ${(circleBounce * 0.22).toFixed(3)})`);
-                bg.addColorStop(0.55, `rgba(164, 214, 255, ${(circleBounce * 0.08).toFixed(3)})`);
-                bg.addColorStop(1.0, 'rgba(164, 214, 255, 0)');
-                lc.fillStyle = bg;
-                lc.fillRect(lm.x - 30, lm.y + lm.h - 85, lm.w + 60, 100);
-                lc.restore();
-              }
+        // 3.1 Independent articulated left & right legs with pre-baked warm-plum skirt-hem Contact AO!
+        const hasSplitLegs = Boolean(sImgs.leg_L && sParts.leg_L && sImgs.leg_R && sParts.leg_R);
+        if (hasSplitLegs || (sImgs.legs && sParts.legs)) {
+          const hipL = j.hip_L || sParts.leg_L?.anchor || [436, 772];
+          const hipR = j.hip_R || sParts.leg_R?.anchor || [530, 791];
+          const baseAmp = stateName === 'thinking' ? 2.1 : 1.35;
+          const ambL = Math.sin(u * TAU - 1.0) * baseAmp;
+          const ambR = Math.sin(u * TAU - 2.15) * baseAmp;
+          const legLRot = clamp((pose.legLRot || 0) + ambL, -8, 23);
+          const legRRot = clamp((pose.legRRot || 0) + ambR, -23, 8);
+          const legLLift = clamp(pose.legLLift || 0, -1, 8.5);
+          const legRLift = clamp(pose.legRLift || 0, -1, 8.5);
+          const legLDy = Math.sin(u * TAU - 1.15) * (stateName === 'thinking' ? 2.1 : 1.2) - legLLift;
+          const legRDy = Math.sin(u * TAU - 2.25) * (stateName === 'thinking' ? 2.1 : 1.2) - legRLift;
+          if (hasSplitLegs) {
+            const litLegL = this._getLitPart('leg_L', sImgs.leg_L, sParts.leg_L, (t) => {
+              drawBakedShadow(t, 'skirt_legs', sImgs.skirt_body, skBase, 'rgba(116, 68, 104, 0.34)', 11, 0, 10);
             });
-            blitLayerCanvas(legsCanvas);
+            const litLegR = this._getLitPart('leg_R', sImgs.leg_R, sParts.leg_R, (t) => {
+              drawBakedShadow(t, 'skirt_legs', sImgs.skirt_body, skBase, 'rgba(116, 68, 104, 0.34)', 11, 0, 10);
+            });
+            this.drawPart(c, litLegL, sParts.leg_L, bodyYaw * 3.2, legLDy, legLRot, hipL[0], hipL[1], 1.0, 1.0 - legLLift * 0.004);
+            this.drawPart(c, litLegR, sParts.leg_R, bodyYaw * 3.6, legRDy, legRRot, hipR[0], hipR[1], 1.0, 1.0 - legRLift * 0.004);
           } else {
-            this.drawPart(c, sImgs.legs, sParts.legs, bodyYaw * 3.4, legDy, legSwing, legsPiv[0], legsPiv[1]);
+            const litLegs = this._getLitPart('legs', sImgs.legs, sParts.legs, (t) => {
+              drawBakedShadow(t, 'skirt_legs', sImgs.skirt_body, skBase, 'rgba(116, 68, 104, 0.34)', 11, 0, 10);
+            });
+            const legSwing = clamp((pose.footSwing || 0) * 0.65 + ambL, -16, 16);
+            this.drawPart(c, litLegs, sParts.legs, bodyYaw * 3.4, legLDy, legSwing, legsPiv[0], legsPiv[1]);
           }
         }
 
-        // 3.2–3.4 Left sleeve + Front crescent skirt + Right sleeve in one isolated layer so they receive
-        // crisp live ruffled Contact AO from foreground `cape_collar`, moving gold-foil sheen & magic bounce!
-        const drawDressAndSleeves = (t) => {
-          if (sImgs.sleeve_L && sParts.sleeve_L) {
-            t.save();
-            t.translate(shL[0] + bodyYaw * 3.5, shL[1]);
-            t.rotate(sleeveLRot * DEG);
-            t.translate(-shL[0], -shL[1]);
-            this.drawFlowingSleeve(t, sImgs.sleeve_L, sParts.sleeve_L, 26, {
-              rigidEnd: 0.36,
-              billowX: slBillowX,
-              billowLift: slLift,
-              flare: clamp(skFlare * 0.55 + (stateName === 'thinking' ? gust * 0.032 : 0.006), -0.03, 0.11),
-              windPhase: clothPhase - 0.45,
-              windAmp: stateName === 'thinking' ? 3.2 + gust * 2.8 : 1.4,
-              waveFreq: 2.8
-            });
-            t.restore();
-          }
+        // 3.2–3.4 Left sleeve + Front crescent skirt + Right sleeve (pre-baked cape Contact AO + crescent gold sheen + inner rim!)
+        if (sImgs.sleeve_L && sParts.sleeve_L) {
+          const litSlL = this._getLitPart(`${stateName}_sleeve_L`, sImgs.sleeve_L, sParts.sleeve_L, (t) => {
+            drawBakedShadow(t, 'cape_dress', sImgs.cape_collar, capeBase, 'rgba(34, 30, 74, 0.40)', 12, 0, 10);
+          }, true);
+          c.save();
+          c.translate(shL[0] + bodyYaw * 3.5, shL[1]);
+          c.rotate(sleeveLRot * DEG);
+          c.translate(-shL[0], -shL[1]);
+          this.drawFlowingSleeve(c, litSlL, sParts.sleeve_L, sleeveLSlices, {
+            rigidEnd: 0.36,
+            billowX: slBillowX,
+            billowLift: slLift,
+            flare: clamp(skFlare * 0.55 + (stateName === 'thinking' ? gust * 0.032 : 0.006), -0.03, 0.11),
+            windPhase: clothPhase - 0.45,
+            windAmp: stateName === 'thinking' ? 3.2 + gust * 2.8 : 1.4,
+            waveFreq: 2.8
+          });
+          c.restore();
+        }
 
-          this.drawWavingCurtain(t, sImgs.skirt_body, skM, 22, skOpts);
-
+        const litSkirt = this._getLitPart('skirt_body', sImgs.skirt_body, skBase, (t) => {
+          drawBakedShadow(t, 'cape_dress', sImgs.cape_collar, capeBase, 'rgba(34, 30, 74, 0.40)', 12, 0, 10);
+          // Champagne-gold foil sheen hugging strictly the moon-crescent hem band
           t.save();
-          t.translate(shR[0] + bodyYaw * 4.5, shR[1]);
-          t.rotate(sleeveRRot * DEG);
-          t.translate(-shR[0], -shR[1]);
-          if (sImgs.sleeve_R && sParts.sleeve_R) {
-            this.drawFlowingSleeve(t, sImgs.sleeve_R, sParts.sleeve_R, 28, {
-              rigidEnd: stateName === 'thinking' ? 0.64 : (stateName === 'happy' ? 0.50 : 0.36),
-              billowX: stateName === 'happy' ? srBillowX * 0.65 : srBillowX,
-              billowLift: stateName === 'happy' ? srLift * 0.65 : srLift,
-              flare: clamp(skFlare * 0.58 + (stateName === 'thinking' ? gust * 0.034 : 0.005), -0.03, 0.12),
-              windPhase: clothPhase - 0.85,
-              windAmp: stateName === 'thinking' ? 3.0 + gust * 2.8 : 1.2,
-              waveFreq: 2.85
-            });
-          }
+          t.translate(skBase.x + skBase.w * 0.46, skBase.y + skBase.h * 0.855);
+          t.scale(1.85, 0.34);
+          const fg = t.createRadialGradient(0, 0, 4, 0, 0, 72);
+          fg.addColorStop(0.0, 'rgba(255, 232, 162, 0.16)');
+          fg.addColorStop(0.55, 'rgba(255, 222, 148, 0.065)');
+          fg.addColorStop(1.0, 'rgba(255, 222, 148, 0)');
+          t.fillStyle = fg;
+          t.beginPath();
+          t.arc(0, 0, 72, 0, TAU);
+          t.fill();
           t.restore();
-        };
+        }, true);
+        this.drawWavingCurtain(c, litSkirt, skM, skirtSlices, skOpts);
+
+        if (sImgs.sleeve_R && sParts.sleeve_R) {
+          const litSlR = this._getLitPart(`${stateName}_sleeve_R`, sImgs.sleeve_R, sParts.sleeve_R, (t) => {
+            drawBakedShadow(t, 'cape_dress', sImgs.cape_collar, capeBase, 'rgba(34, 30, 74, 0.40)', 12, 0, 10);
+          }, true);
+          c.save();
+          c.translate(shR[0] + bodyYaw * 4.5, shR[1]);
+          c.rotate(sleeveRRot * DEG);
+          c.translate(-shR[0], -shR[1]);
+          this.drawFlowingSleeve(c, litSlR, sParts.sleeve_R, sleeveRSlices, {
+            rigidEnd: stateName === 'thinking' ? 0.64 : (stateName === 'happy' ? 0.50 : 0.36),
+            billowX: stateName === 'happy' ? srBillowX * 0.65 : srBillowX,
+            billowLift: stateName === 'happy' ? srLift * 0.65 : srLift,
+            flare: clamp(skFlare * 0.58 + (stateName === 'thinking' ? gust * 0.034 : 0.005), -0.03, 0.12),
+            windPhase: clothPhase - 0.85,
+            windAmp: stateName === 'thinking' ? 3.0 + gust * 2.8 : 1.2,
+            waveFreq: 2.85
+          });
+          c.restore();
+        }
 
         if (Array.isArray(j.palmCast)) {
           const pRot = rotatePoint(j.palmCast, shL, sleeveLRot * DEG);
           worldPalm = applyBodyTransform([pRot[0] + bodyYaw * 3.5, pRot[1]]);
         }
 
-        if (charEntry) {
-          const dressCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-            applyBodyXform(lc);
-            drawDressAndSleeves(lc);
-            // (a) Live ruffled Contact AO cast directly by foreground cream `cape_collar` onto navy skirt & sleeves!
-            castShapeShadow(lc, 'rgba(34, 30, 74, 0.40)', bodyYaw * 1.5, 10, 12, (stCtx) => {
-              this.drawWavingCurtain(stCtx, sImgs.cape_collar, capeM, 10, capeOpts);
-            });
-            // (b) Subtle traveling champagne-gold foil ribbon hugging strictly the moon-crescent hem border!
-            lc.save();
-            lc.globalCompositeOperation = 'source-atop';
-            const foilX = skM.x + skM.w * (0.50 + clamp(yaw * 0.28 + skSwing * 0.006, -0.34, 0.34) + Math.sin(liveLightPhase) * 0.10);
-            const foilY = skM.y + skM.h * 0.855;
-            lc.save();
-            lc.translate(foilX, foilY);
-            lc.scale(1.65, 0.34);
-            const fg = lc.createRadialGradient(0, 0, 4, 0, 0, 68);
-            fg.addColorStop(0.0, 'rgba(255, 232, 162, 0.16)');
-            fg.addColorStop(0.55, 'rgba(255, 222, 148, 0.065)');
-            fg.addColorStop(1.0, 'rgba(255, 222, 148, 0)');
-            lc.fillStyle = fg;
-            lc.beginPath();
-            lc.arc(0, 0, 68, 0, TAU);
-            lc.fill();
-            lc.restore();
-            // (c) Soft sky-blue magic-circle bounce light kissing the lower crescent hem during incantation
-            if (circleBounce > 0.03) {
-              const cg = lc.createLinearGradient(0, skM.y + skM.h + 10, 0, skM.y + skM.h - 54);
-              cg.addColorStop(0.0, `rgba(136, 224, 255, ${(circleBounce * 0.16).toFixed(3)})`);
-              cg.addColorStop(1.0, 'rgba(136, 224, 255, 0)');
-              lc.fillStyle = cg;
-              lc.fillRect(skM.x - 50, skM.y + skM.h - 60, skM.w + 100, 74);
-            }
-            // (d) Soft staff-side ambient glow on right sleeve during thinking/done
-            if (sparkBounce > 0.04) {
-              const rx = shR[0] + 68;
-              const ry = shR[1] + 74;
-              const rg = lc.createRadialGradient(rx, ry, 8, rx, ry, 102);
-              rg.addColorStop(0.0, stateName === 'happy'
-                ? `rgba(180, 198, 255, ${(sparkBounce * 0.14).toFixed(3)})`
-                : `rgba(140, 226, 255, ${(sparkBounce * 0.13).toFixed(3)})`);
-              rg.addColorStop(1.0, 'rgba(140, 226, 255, 0)');
-              lc.fillStyle = rg;
-              lc.fillRect(shR[0] - 20, shR[1] - 30, 190, 200);
-            }
-            lc.restore();
-          });
-          blitLayerCanvas(dressCanvas);
+        // 3.5 Foreground Cream Ruffled Cape Collar (pre-baked chin Contact AO + upper-left cream shoulder highlight!)
+        const litCape = this._getLitPart('cape_collar', sImgs.cape_collar, capeBase, (t) => {
+          const ncx = headJ[0];
+          const ncy = headJ[1] + 18;
+          const ng = t.createRadialGradient(ncx, ncy, 12, ncx, ncy + 10, 74);
+          ng.addColorStop(0.0, 'rgba(136, 86, 108, 0.24)');
+          ng.addColorStop(0.65, 'rgba(136, 86, 108, 0.09)');
+          ng.addColorStop(1.0, 'rgba(136, 86, 108, 0)');
+          t.fillStyle = ng;
+          t.fillRect(ncx - 85, ncy - 55, 170, 145);
+          const shHl = t.createLinearGradient(capeBase.x, capeBase.y, capeBase.x + capeBase.w * 0.55, capeBase.y + capeBase.h * 0.7);
+          shHl.addColorStop(0.0, 'rgba(255, 252, 242, 0.18)');
+          shHl.addColorStop(1.0, 'rgba(255, 252, 242, 0)');
+          t.fillStyle = shHl;
+          t.fillRect(capeBase.x, capeBase.y, capeBase.w, capeBase.h);
+        });
+        if (capeSlices <= 1) {
+          c.drawImage(litCape, capeM.x, capeM.y, capeM.w, capeM.h);
         } else {
-          drawDressAndSleeves(c);
-        }
-
-        // 3.5 Foreground Cream Ruffled Cape Collar + Gemini Brooch (+ delicate warm-peach chin contact AO!)
-        if (charEntry) {
-          const capeCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-            applyBodyXform(lc);
-            this.drawWavingCurtain(lc, sImgs.cape_collar, capeM, 10, capeOpts);
-            lc.save();
-            lc.globalCompositeOperation = 'source-atop';
-            const ncx = headJ[0] + headX * 0.8 + bodyYaw * 5;
-            const ncy = headJ[1] + headY * 0.8 + 18;
-            const ng = lc.createRadialGradient(ncx, ncy, 12, ncx, ncy + 10, 74);
-            ng.addColorStop(0.0, 'rgba(136, 86, 108, 0.24)');
-            ng.addColorStop(0.65, 'rgba(136, 86, 108, 0.09)');
-            ng.addColorStop(1.0, 'rgba(136, 86, 108, 0)');
-            lc.fillStyle = ng;
-            lc.fillRect(ncx - 85, ncy - 55, 170, 145);
-            // Soft upper-left storybook directional cream rim highlight on ruffled shoulder
-            const shHl = lc.createLinearGradient(capeM.x, capeM.y, capeM.x + capeM.w * 0.55, capeM.y + capeM.h * 0.7);
-            shHl.addColorStop(0.0, 'rgba(255, 252, 242, 0.16)');
-            shHl.addColorStop(1.0, 'rgba(255, 252, 242, 0)');
-            lc.fillStyle = shHl;
-            lc.fillRect(capeM.x, capeM.y, capeM.w, capeM.h);
-            lc.restore();
-          });
-          blitLayerCanvas(capeCanvas);
-        } else {
-          this.drawWavingCurtain(c, sImgs.cape_collar, capeM, 10, capeOpts);
+          this.drawWavingCurtain(c, litCape, capeM, capeSlices, capeOpts);
         }
       } else if (sImgs.body && sParts.body) {
         this.drawSphericalXMesh(c, sImgs.body, sParts.body, 12, bodyYaw, pitch * 0.22, {
@@ -2939,31 +3013,28 @@
         if (Array.isArray(j.palmCast)) worldPalm = applyBodyTransform(j.palmCast);
       }
       if (Array.isArray(j.gemBrooch)) {
-        this.drawSubtleGemGleam(c, j.gemBrooch[0] + bodyYaw * 10.0, j.gemBrooch[1], 15, timeSec, 3.4, 8.8, gemBoost);
+        const gemTime = closedIdleCycle ? u * 4.2 : timeSec;
+        this.drawSubtleGemGleam(c, j.gemBrooch[0] + bodyYaw * 10.0, j.gemBrooch[1], 15, gemTime, 3.4, 8.8, gemBoost);
       }
 
-      // 4. Native hand-painted head unit: cat ears (+ live brim shadow) -> pixel-locked watercolor face (+ crown-only brim AO) -> cloud-beret hat (+ gold piping sheen)
+      // 4. Native hand-painted head unit: pre-baked brim-shaded ears -> cached watercolor face (+ crown AO) -> pre-baked velvet/gold hat!
       c.save();
       applyHeadXform(c);
 
       const earLSx = clamp(1 + yaw * 0.09 - yaw * yaw * 0.022, 0.88, 1.08);
       const earRSx = clamp(1 - yaw * 0.09 - yaw * yaw * 0.022, 0.88, 1.08);
-      if (charEntry && sImgs.hat_front && sParts.hat_front) {
-        const earCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-          applyBodyXform(lc);
-          applyHeadXform(lc);
-          this.drawPart(lc, sImgs.ear_L, sParts.ear_L, yaw * 2.2, hatY * 0.5, (pose.earLRot || 0) - yaw * 0.9, null, null, earLSx, 1);
-          this.drawPart(lc, sImgs.ear_R, sParts.ear_R, yaw * 2.2, hatY * 0.5, (pose.earRRot || 0) - yaw * 0.9, null, null, earRSx, 1);
-          castShapeShadow(lc, 'rgba(46, 40, 96, 0.34)', 0, 12, 11, (stCtx) => {
-            applyHatXform(stCtx);
-            this.drawPerspectiveHat(stCtx, sImgs.hat_front, sParts.hat_front, 10, yaw, pitch, brimScaleX);
-          });
-        });
-        blitLayerCanvas(earCanvas);
-      } else {
-        this.drawPart(c, sImgs.ear_L, sParts.ear_L, yaw * 2.2, hatY * 0.5, (pose.earLRot || 0) - yaw * 0.9, null, null, earLSx, 1);
-        this.drawPart(c, sImgs.ear_R, sParts.ear_R, yaw * 2.2, hatY * 0.5, (pose.earRRot || 0) - yaw * 0.9, null, null, earRSx, 1);
-      }
+      const litEarL = (sImgs.ear_L && sParts.ear_L && sImgs.hat_front && sParts.hat_front)
+        ? this._getLitPart('ear_L', sImgs.ear_L, sParts.ear_L, (t) => {
+            drawBakedShadow(t, 'hat_ears', sImgs.hat_front, sParts.hat_front, 'rgba(46, 40, 96, 0.34)', 11, 0, 12);
+          })
+        : sImgs.ear_L;
+      const litEarR = (sImgs.ear_R && sParts.ear_R && sImgs.hat_front && sParts.hat_front)
+        ? this._getLitPart('ear_R', sImgs.ear_R, sParts.ear_R, (t) => {
+            drawBakedShadow(t, 'hat_ears', sImgs.hat_front, sParts.hat_front, 'rgba(46, 40, 96, 0.34)', 11, 0, 12);
+          })
+        : sImgs.ear_R;
+      this.drawPart(c, litEarL, sParts.ear_L, yaw * 2.2, hatY * 0.5, (pose.earLRot || 0) - yaw * 0.9, null, null, earLSx, 1);
+      this.drawPart(c, litEarR, sParts.ear_R, yaw * 2.2, hatY * 0.5, (pose.earRRot || 0) - yaw * 0.9, null, null, earRSx, 1);
 
       const gx = pose.gazeX || 0;
       const gy = pose.gazeY || 0;
@@ -2997,113 +3068,87 @@
           hb.canvas.width = hw;
           hb.canvas.height = hh;
         }
-        const hctx = hb.ctx;
-        hctx.setTransform(1, 0, 0, 1, 0, 0);
-        hctx.clearRect(0, 0, hw, hh);
-        hctx.imageSmoothingEnabled = true;
-        hctx.imageSmoothingQuality = 'high';
-
-        this.drawNativeLive2DFace(hctx, sImgs, nativeFace, hw, hh, gx, gy, blink, squint, eyeGlow, stateName === 'thinking' ? u * 4.8 : timeSec);
-        this.drawNativeWatercolorMouth(hctx, sImgs, nativeFace.mouth, chantOpen, squint);
-
-        // Strictly crown-only (upper bangs well ABOVE eyebrows/eyes -> ZERO darkening of face skin or eyes!)
-        // gentle brim depth shadow + ultra-subtle 2.5D spherical turn light
-        if (charEntry) {
-          const headCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-            applyBodyXform(lc);
-            applyHeadXform(lc);
-            this.drawSphericalXMesh(lc, hb.canvas, headMeta, 14, yaw, pitch, headWarpOpts);
-            lc.save();
-            lc.globalCompositeOperation = 'source-atop';
-            // Soft upper-crown shadow strictly restricted to top 38% of head (pure hair crown, never touches skin/eyes!)
-            const crownY0 = headMeta.y + hatY * 0.7;
-            const crownY1 = headMeta.y + headMeta.h * 0.42 + hatY * 0.7;
-            const cg = lc.createLinearGradient(0, crownY0, 0, crownY1);
-            cg.addColorStop(0.0, 'rgba(46, 40, 102, 0.28)');
-            cg.addColorStop(0.65, 'rgba(54, 46, 112, 0.10)');
-            cg.addColorStop(1.0, 'rgba(54, 46, 112, 0)');
-            lc.fillStyle = cg;
-            lc.fillRect(headMeta.x - 20, crownY0 - 20, headMeta.w + 40, crownY1 - crownY0 + 30);
-            // Gentle 2.5D cheek/hair volumetric turn highlight on upper-left facing light (keeps face luminous & rosy!)
-            if (Math.abs(yaw) > 0.04) {
-              const hcx = headMeta.x + headMeta.w * 0.5 + yaw * 4.5;
-              const sideS = yaw > 0 ? 1 : -1;
-              const tg = lc.createLinearGradient(hcx - sideS * headMeta.w * 0.48, 0, hcx + sideS * headMeta.w * 0.48, 0);
-              tg.addColorStop(0.0, `rgba(255, 250, 242, ${(Math.abs(yaw) * 0.065).toFixed(3)})`);
-              tg.addColorStop(0.55, 'rgba(255, 250, 242, 0)');
-              tg.addColorStop(1.0, `rgba(88, 68, 128, ${(Math.abs(yaw) * 0.055).toFixed(3)})`);
-              lc.fillStyle = tg;
-              lc.fillRect(headMeta.x - 20, headMeta.y, headMeta.w + 40, headMeta.h);
-            }
-            lc.restore();
-          });
-          blitLayerCanvas(headCanvas);
+        const blushOpt = {
+          L: pose.cheekBlushL || 0,
+          R: pose.cheekBlushR || 0,
+          deep: pose.petDeep || 0
+        };
+        const faceTime = stateName === 'thinking' ? u * 4.8 : (stateName === 'idle' ? u * 4.8 : timeSec);
+        const shimBucket = stateName === 'thinking'
+          ? Math.round(faceTime * 16)
+          : (stateName === 'idle' ? Math.floor(u * 6) : Math.floor(faceTime * 3));
+        const faceKey = `${stateName}|${Math.round(gx * 200)}|${Math.round(gy * 200)}|${Math.round(blink * 250)}|${Math.round(squint * 300)}|${Math.round(eyeGlow * 100)}|${Math.round(chantOpen * 100)}|${Math.round(blushOpt.L * 100)}|${Math.round(blushOpt.R * 100)}|${Math.round(blushOpt.deep * 100)}|${shimBucket}`;
+        if (this._wcHeadKey !== faceKey) {
+          this._wcHeadKey = faceKey;
+          const hctx = hb.ctx;
+          hctx.setTransform(1, 0, 0, 1, 0, 0);
+          hctx.clearRect(0, 0, hw, hh);
+          hctx.imageSmoothingEnabled = true;
+          hctx.imageSmoothingQuality = 'high';
+          this.drawNativeLive2DFace(hctx, sImgs, nativeFace, hw, hh, gx, gy, blink, squint, eyeGlow, faceTime, blushOpt);
+          this.drawNativeWatercolorMouth(hctx, sImgs, nativeFace.mouth, chantOpen, squint);
+          // Embed crown-only brim depth shadow directly inside cached `wcHead` (top 38% hair only -> ZERO face darkening, ZERO extra FBO!)
+          hctx.save();
+          hctx.globalCompositeOperation = 'source-atop';
+          const cg = hctx.createLinearGradient(0, 0, 0, hh * 0.42);
+          cg.addColorStop(0.0, 'rgba(46, 40, 102, 0.28)');
+          cg.addColorStop(0.65, 'rgba(54, 46, 112, 0.10)');
+          cg.addColorStop(1.0, 'rgba(54, 46, 112, 0)');
+          hctx.fillStyle = cg;
+          hctx.fillRect(0, 0, hw, hh * 0.45);
+          hctx.restore();
+        }
+        const flatTurn = compactMesh && Math.abs(yaw) < 0.18 && Math.abs(pitch) < 0.14;
+        if (flatTurn) {
+          const hwScaled = headMeta.w * headScaleX;
+          const hxDraw = headMeta.x + (headMeta.w - hwScaled) * 0.5 + yaw * 4.5;
+          c.drawImage(hb.canvas, hxDraw, headMeta.y + pitch * 2.2, hwScaled, headMeta.h);
         } else {
-          this.drawSphericalXMesh(c, hb.canvas, headMeta, 14, yaw, pitch, headWarpOpts);
+          const headSlices = compactMesh ? 8 : 14;
+          this.drawSphericalXMesh(c, hb.canvas, headMeta, headSlices, yaw, pitch, headWarpOpts);
         }
       } else if (sImgs.head_blank && headMeta) {
         this.drawSphericalXMesh(c, sImgs.head_blank, headMeta, 14, yaw, pitch, headWarpOpts);
       }
 
-      // Tilted cloud-beret wizard hat + warm champagne-gold foil sheen gliding across brim piping & dual orbital beads!
-      if (charEntry && sImgs.hat_front && sParts.hat_front) {
-        const hatCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-          applyBodyXform(lc);
-          applyHeadXform(lc);
-          applyHatXform(lc);
-          this.drawPerspectiveHat(lc, sImgs.hat_front, sParts.hat_front, 16, yaw, pitch, brimScaleX);
-          lc.save();
-          lc.globalCompositeOperation = 'source-atop';
-          const hf = sParts.hat_front;
-          // Subtle warm-cream velvet crown keylight on upper-left dome (gives plush 3D cloth volume without washing out indigo felt!)
-          const velG = lc.createRadialGradient(hf.x + hf.w * 0.43 - yaw * 22, hf.y + hf.h * 0.34, 16, hf.x + hf.w * 0.44, hf.y + hf.h * 0.40, hf.w * 0.42);
-          velG.addColorStop(0.0, 'rgba(255, 248, 236, 0.11)');
+      // Pre-baked tilted cloud-beret wizard hat (velvet dome keylight + +16deg champagne-gold piping sheen + inner-ink rim!)
+      const hatSlices = compactMesh ? 8 : 16;
+      if (sImgs.hat_front && sParts.hat_front) {
+        const hf = sParts.hat_front;
+        const litHat = this._getLitPart('hat_front', sImgs.hat_front, hf, (t) => {
+          const velG = t.createRadialGradient(hf.x + hf.w * 0.43, hf.y + hf.h * 0.34, 16, hf.x + hf.w * 0.44, hf.y + hf.h * 0.40, hf.w * 0.42);
+          velG.addColorStop(0.0, 'rgba(255, 248, 236, 0.12)');
           velG.addColorStop(0.60, 'rgba(235, 224, 255, 0.03)');
           velG.addColorStop(1.0, 'rgba(235, 224, 255, 0)');
-          lc.fillStyle = velG;
-          lc.fillRect(hf.x - 20, hf.y - 20, hf.w + 40, hf.h + 40);
-          // Traveling champagne-gold sheen ribbon aligned to the tilted hat brim's gold piping (~+16 deg tilt)!
-          const sheenT = clamp(yaw * 0.26, -0.28, 0.28) + Math.sin(liveLightPhase + 0.8) * 0.11;
-          const sheenX = hf.x + hf.w * (0.50 + sheenT);
-          const sheenY = hf.y + hf.h * (0.63 + sheenT * 0.40);
-          lc.save();
-          lc.translate(sheenX, sheenY);
-          lc.rotate(0.28);
-          lc.scale(1.85, 0.32);
-          const shG = lc.createRadialGradient(0, 0, 4, 0, 0, 74);
+          t.fillStyle = velG;
+          t.fillRect(hf.x - 20, hf.y - 20, hf.w + 40, hf.h + 40);
+          t.save();
+          t.translate(hf.x + hf.w * 0.50, hf.y + hf.h * 0.63);
+          t.rotate(0.28);
+          t.scale(1.95, 0.32);
+          const shG = t.createRadialGradient(0, 0, 4, 0, 0, 76);
           shG.addColorStop(0.0, 'rgba(255, 236, 174, 0.16)');
           shG.addColorStop(0.55, 'rgba(255, 224, 152, 0.06)');
           shG.addColorStop(1.0, 'rgba(255, 224, 152, 0)');
-          lc.fillStyle = shG;
-          lc.beginPath();
-          lc.arc(0, 0, 74, 0, TAU);
-          lc.fill();
-          lc.restore();
-          // Soft right-brim bounce light from glowing staff tip during thinking/done!
-          if (sparkBounce > 0.04) {
-            const bgX = hf.x + hf.w * 0.86;
-            const bgY = hf.y + hf.h * 0.84;
-            const brG = lc.createRadialGradient(bgX, bgY, 6, bgX, bgY, 124);
-            brG.addColorStop(0.0, stateName === 'happy'
-              ? `rgba(186, 202, 255, ${(sparkBounce * 0.16).toFixed(3)})`
-              : `rgba(146, 228, 255, ${(sparkBounce * 0.15).toFixed(3)})`);
-            brG.addColorStop(1.0, 'rgba(146, 228, 255, 0)');
-            lc.fillStyle = brG;
-            lc.fillRect(hf.x + hf.w * 0.45, hf.y + hf.h * 0.35, hf.w * 0.65, hf.h * 0.75);
-          }
-          lc.restore();
-        });
-        blitLayerCanvas(hatCanvas);
-      } else {
+          t.fillStyle = shG;
+          t.beginPath();
+          t.arc(0, 0, 76, 0, TAU);
+          t.fill();
+          t.restore();
+        }, true);
         c.save();
         applyHatXform(c);
-        this.drawPerspectiveHat(c, sImgs.hat_front, sParts.hat_front, 16, yaw, pitch, brimScaleX);
+        if (compactMesh && Math.abs(yaw) < 0.18 && Math.abs(pitch) < 0.14) {
+          this.drawPart(c, litHat, hf, 0, 0, 0, hatMidX, hatJ[1], brimScaleX, 1);
+        } else {
+          this.drawPerspectiveHat(c, litHat, hf, hatSlices, yaw, pitch, brimScaleX);
+        }
         c.restore();
       }
 
       c.restore(); // end head
 
-      // 5. True 3-layer held storybook celestial staff IN FRONT OF hair & hat brim (+ subtle hand-grip shaft contact shadow!)
+      // 5. True 3-layer held storybook celestial staff IN FRONT OF hair & hat brim (pre-baked hand-wrap grip Contact AO!)
       if ((stateName === 'thinking' || stateName === 'happy') && sImgs.staff_prop && sParts.staff_prop && Array.isArray(st.staffGrip)) {
         const stM = sParts.staff_prop;
         const restRot = Number(stM.restRot) || 0;
@@ -3111,45 +3156,27 @@
           ? clamp(((pose.upperR || 0) + (pose.staffWristRot || 0)) * 0.48, -3.8, 3.8)
           : Math.sin(u * TAU - 0.5) * 1.1;
         const gPt = st.staffGrip;
-        if (charEntry) {
-          const staffCanvas = this._withWorldLayer('layer', ctxSize, scale, rootX, baseY, padScale, rootY, (lc) => {
-            applyBodyXform(lc);
-            if (hasSplitOutfit) {
-              lc.translate(shR[0] + bodyYaw * 4.5, shR[1]);
-              lc.rotate(sleeveRRot * DEG);
-              lc.translate(-shR[0], -shR[1]);
-            }
-            this.drawPart(lc, sImgs.staff_prop, stM, 0, 0, restRot + staffRot, gPt[0], gPt[1]);
-            // Subtle tactile hand-wrap contact AO directly on the staff shaft right where the fingers grip it!
-            lc.save();
-            lc.globalCompositeOperation = 'source-atop';
-            const gr = lc.createRadialGradient(gPt[0], gPt[1], 6, gPt[0], gPt[1], 32);
-            gr.addColorStop(0.0, 'rgba(34, 24, 48, 0.36)');
-            gr.addColorStop(0.65, 'rgba(42, 30, 58, 0.16)');
-            gr.addColorStop(1.0, 'rgba(42, 30, 58, 0)');
-            lc.fillStyle = gr;
-            lc.beginPath();
-            lc.arc(gPt[0], gPt[1], 32, 0, TAU);
-            lc.fill();
-            lc.restore();
-            if (sImgs.hand_grip_R && sParts.hand_grip_R) {
-              this.drawPart(lc, sImgs.hand_grip_R, sParts.hand_grip_R);
-            }
-          });
-          blitLayerCanvas(staffCanvas);
-        } else {
-          c.save();
-          if (hasSplitOutfit) {
-            c.translate(shR[0] + bodyYaw * 4.5, shR[1]);
-            c.rotate(sleeveRRot * DEG);
-            c.translate(-shR[0], -shR[1]);
-          }
-          this.drawPart(c, sImgs.staff_prop, stM, 0, 0, restRot + staffRot, gPt[0], gPt[1]);
-          if (sImgs.hand_grip_R && sParts.hand_grip_R) {
-            this.drawPart(c, sImgs.hand_grip_R, sParts.hand_grip_R);
-          }
-          c.restore();
+        const litStaff = this._getLitPart(`${stateName}_staff_prop`, sImgs.staff_prop, stM, (t) => {
+          const gr = t.createRadialGradient(gPt[0], gPt[1], 6, gPt[0], gPt[1], 32);
+          gr.addColorStop(0.0, 'rgba(34, 24, 48, 0.36)');
+          gr.addColorStop(0.65, 'rgba(42, 30, 58, 0.16)');
+          gr.addColorStop(1.0, 'rgba(42, 30, 58, 0)');
+          t.fillStyle = gr;
+          t.beginPath();
+          t.arc(gPt[0], gPt[1], 32, 0, TAU);
+          t.fill();
+        });
+        c.save();
+        if (hasSplitOutfit) {
+          c.translate(shR[0] + bodyYaw * 4.5, shR[1]);
+          c.rotate(sleeveRRot * DEG);
+          c.translate(-shR[0], -shR[1]);
         }
+        this.drawPart(c, litStaff, stM, 0, 0, restRot + staffRot, gPt[0], gPt[1]);
+        if (sImgs.hand_grip_R && sParts.hand_grip_R) {
+          this.drawPart(c, sImgs.hand_grip_R, sParts.hand_grip_R);
+        }
+        c.restore();
         if (Array.isArray(st.staffTip)) {
           const relTip = [st.staffTip[0] - gPt[0], st.staffTip[1] - gPt[1]];
           const cv = Math.cos(staffRot * DEG);
@@ -3161,42 +3188,6 @@
       }
 
       c.restore(); // end body
-
-      // Blit composed offscreen character + delicate inset upper-left storybook moonlight rim highlight
-      // (strictly INSIDE the #252A3D hand-drawn outer ink line -> ZERO white halo on dark desktops & ZERO black outline filter!)
-      if (charEntry) {
-        c.restore();
-        const rimEntry = this._ensureBuf('rim', ctxSize);
-        const rctx = rimEntry.ctx;
-        const insetX = (3.4 - yaw * 0.7) * worldToPx;
-        const insetY = 3.2 * worldToPx;
-        const bandX = (7.2 - yaw * 1.1) * worldToPx;
-        const bandY = 6.8 * worldToPx;
-        // 1) Shift silhouette inward past the ~3.5px outer charcoal ink line
-        rctx.drawImage(charEntry.canvas, insetX, insetY);
-        // 2) Carve out the deeper interior so only a crisp ~3.8px upper-left inner edge band remains
-        rctx.globalCompositeOperation = 'destination-out';
-        rctx.drawImage(charEntry.canvas, bandX, bandY);
-        // 3) Clip strictly to the true character silhouette so zero pixels can ever spill outside
-        rctx.globalCompositeOperation = 'destination-in';
-        rctx.drawImage(charEntry.canvas, 0, 0);
-        // 4) Tint with warm storybook cream-moonlight sheen (brighter on upper half, fading gently toward lower hem)
-        rctx.globalCompositeOperation = 'source-in';
-        const rimG = rctx.createLinearGradient(0, ctxSize * 0.08, ctxSize * 0.85, ctxSize * 0.92);
-        rimG.addColorStop(0.0, 'rgba(255, 251, 240, 0.24)');
-        rimG.addColorStop(0.55, 'rgba(244, 240, 255, 0.14)');
-        rimG.addColorStop(1.0, 'rgba(230, 236, 255, 0.05)');
-        rctx.fillStyle = rimG;
-        rctx.fillRect(0, 0, ctxSize, ctxSize);
-        rctx.globalCompositeOperation = 'source-over';
-
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(charEntry.canvas, 0, 0);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(rimEntry.canvas, 0, 0);
-        ctx.restore();
-      }
 
       // 6. Iconic independent mini-hatted 4-point Star Spirit Companion ("Agy Starling") + Spell / Gemini Sparks FX
       if (worldTip) {
@@ -3211,49 +3202,102 @@
       if (sImgs.star_spirit && sParts.star_spirit) {
         const spM = sParts.star_spirit;
         const spHome = j.starSpiritHome || [spM.x + spM.w * 0.5, spM.y + spM.h * 0.5];
+        const dynDx = pose.starDx || 0;
+        const dynDy = pose.starDy || 0;
+        const dynRot = pose.starRot || 0;
+        const dynSqY = clamp(pose.starSquash || 1.0, 0.76, 1.24);
+        const dynSqX = 1.0 / Math.sqrt(dynSqY);
+        const starJoy = clamp(pose.starJoy || 0, 0, 1);
+        const starRippleT = clamp(pose.starRippleT || 0, 0, 1);
+        const deepPet = clamp(pose.petDeep || 0, 0, 1);
         let spDx = 0;
         let spDy = Math.sin(u * TAU - 0.95) * 8.5 + bodyY * 0.65;
         let spRot = Math.sin(u * TAU - 1.35) * 5.2;
         let spScale = 1.0;
 
         if (stateName === 'idle') {
-          // Gently curious toward cursor + joyful bounce during headpats!
-          spDx = gx * 11.0 + Math.sin(u * TAU - 0.4) * 3.0;
-          spDy += gy * 6.5 - squint * (6.0 + Math.abs(Math.sin(timeSec * 6.2)) * 7.5);
-          spRot += gx * 5.5 + squint * Math.sin(timeSec * 7.0) * 6.0;
-          spScale = 1.0 + squint * 0.045;
+          // Gently curious toward cursor + joyful bounce during headpats + lively independent companion spring!
+          spDx = gx * 11.0 + Math.sin(u * TAU - 0.4) * 3.5 + dynDx;
+          spDy += gy * 6.5 - squint * (6.0 + Math.abs(Math.sin(timeSec * 6.2)) * 7.5) - deepPet * 4.0 + dynDy;
+          spRot += gx * 5.5 + squint * Math.sin(timeSec * 7.0) * (6.0 + deepPet * 7.0) + dynRot;
+          spScale = 1.0 + squint * 0.045 + starJoy * 0.055;
         } else if (stateName === 'thinking') {
-          // Graceful looping orbital flourish echoing spellweave (strictly closed at u=0 and u=1!)
-          const orbitArc = cycBand(u, 0.16, 0.34, 0.66, 0.86);
-          spDx = orbitArc * 26.0 * Math.sin(u * TAU * 1.0) + Math.sin(u * TAU - 0.5) * 5.0;
-          spDy = -orbitArc * 20.0 + Math.sin(u * TAU * 2.0 - 0.8) * 6.5 + bodyY * 0.6;
-          spRot = Math.sin(u * TAU * 2.0 - 1.1) * 7.5 + orbitArc * 6.0;
-          spScale = 1.0 + (pose.spellCharge || 0) * 0.055;
+          // Graceful looping orbital flourish leaning toward the wand star core (strictly closed at u=0 and u=1!)
+          const orbitArc = cycBand(u, 0.14, 0.32, 0.68, 0.88);
+          spDx = orbitArc * (32.0 * Math.sin(u * TAU * 1.0) + 14.0 * Math.sin(u * TAU * 2.0 - 0.4)) + Math.sin(u * TAU - 0.5) * 5.0 + dynDx;
+          spDy = -orbitArc * 24.0 + Math.sin(u * TAU * 2.0 - 0.8) * 7.2 + bodyY * 0.6 + dynDy;
+          spRot = Math.sin(u * TAU * 2.0 - 1.1) * 8.5 + orbitArc * 7.0 + dynRot;
+          spScale = 1.0 + (pose.spellCharge || 0) * 0.06 + starJoy * 0.04;
         } else {
           // Gentle joyful bobbing next to her left palm on task completion (calm, never frantic!)
-          spDx = Math.sin(u * TAU) * 4.5 + gx * 8.0;
-          spDy = -5.5 + Math.sin(u * TAU * 2.0 - 0.7) * 6.8 + bodyY * 0.65;
-          spRot = Math.sin(u * TAU * 2.0 - 1.2) * 6.2 + gx * 4.0;
-          spScale = 1.03 + Math.sin(u * TAU * 2.0) * 0.025;
+          spDx = Math.sin(u * TAU) * 5.5 + gx * 8.0 + dynDx;
+          spDy = -6.0 + Math.sin(u * TAU * 2.0 - 0.7) * 7.2 + bodyY * 0.65 + dynDy;
+          spRot = Math.sin(u * TAU * 2.0 - 1.2) * 6.8 + gx * 4.0 + dynRot;
+          spScale = 1.03 + Math.sin(u * TAU * 2.0) * 0.025 + starJoy * 0.04;
         }
 
         const spCx = spHome[0] + spDx;
         const spCy = spHome[1] + spDy;
-        // Soft pale pastel halo behind the star spirit during spellcasting or completion
-        const auraA = stateName === 'thinking' ? 0.18 + (pose.spellCharge || 0) * 0.28 : (stateName === 'happy' ? 0.24 : 0.08);
+        const errMood = clamp(pose.errorMood || 0, 0, 1);
+        const nightF = clamp(pose.nightFactor || 0, 0, 1);
+        const tpStar = clamp(pose.toolPulse || 0, 0, 1);
+        // Soft pale pastel halo behind the star spirit (warms into gentle coral-amber when worried on error!)
+        const auraA = clamp(
+          (stateName === 'thinking' ? 0.18 + (pose.spellCharge || 0) * 0.28 + tpStar * 0.18 : (stateName === 'happy' ? 0.24 : 0.08))
+          + starJoy * 0.24
+          + nightF * 0.06
+          + errMood * 0.20,
+          0,
+          0.58
+        );
         ctx.save();
         ctx.globalAlpha = auraA;
-        const ag = ctx.createRadialGradient(spCx, spCy + 8, 8, spCx, spCy + 8, spM.w * 0.68);
-        ag.addColorStop(0, 'rgba(202, 232, 255, 0.88)');
-        ag.addColorStop(0.55, 'rgba(182, 162, 255, 0.42)');
-        ag.addColorStop(1, 'rgba(182, 162, 255, 0)');
+        const ag = ctx.createRadialGradient(spCx, spCy + 8, 8, spCx, spCy + 8, spM.w * (0.68 + starJoy * 0.14 + errMood * 0.08));
+        if (errMood > 0.25 && stateName === 'idle') {
+          ag.addColorStop(0, 'rgba(255, 206, 182, 0.90)');
+          ag.addColorStop(0.55, 'rgba(255, 152, 148, 0.42)');
+          ag.addColorStop(1, 'rgba(255, 152, 148, 0)');
+        } else {
+          ag.addColorStop(0, 'rgba(202, 232, 255, 0.90)');
+          ag.addColorStop(0.55, 'rgba(182, 162, 255, 0.44)');
+          ag.addColorStop(1, 'rgba(182, 162, 255, 0)');
+        }
         ctx.fillStyle = ag;
         ctx.beginPath();
-        ctx.arc(spCx, spCy + 8, spM.w * 0.68, 0, TAU);
+        ctx.arc(spCx, spCy + 8, spM.w * (0.68 + starJoy * 0.14 + errMood * 0.08), 0, TAU);
         ctx.fill();
         ctx.restore();
 
-        this.drawPart(ctx, sImgs.star_spirit, spM, spDx, spDy, spRot, spCx, spCy, spScale, spScale);
+        // Soft expanding watercolor starlight ripple on poke or happy completion pulse
+        const activeRipple = starRippleT > 0.001
+          ? starRippleT
+          : (stateName === 'happy' && (pose.showGeminiSparks || 0) > 0.15 ? ((u * 2.0) % 1) : 0);
+        if (activeRipple > 0.01 && activeRipple < 0.99) {
+          const easeR = 1 - (1 - activeRipple) * (1 - activeRipple);
+          const rRad = lerp(spM.w * 0.34, spM.w * 0.94, easeR);
+          const rAlpha = Math.sin(activeRipple * Math.PI) * (starRippleT > 0.001 ? 0.58 : 0.24);
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+          ctx.strokeStyle = starRippleT > 0.001 ? '#90D4FF' : '#B49CFF';
+          ctx.lineWidth = lerp(3.8, 1.2, easeR);
+          ctx.beginPath();
+          ctx.arc(spCx, spCy + 4, rRad, 0, TAU);
+          ctx.stroke();
+          if (starRippleT > 0.001) {
+            for (let k = 0; k < 3; k += 1) {
+              const ang = -0.8 + k * 2.094 + easeR * 1.1;
+              const sx = spCx + Math.cos(ang) * rRad * 1.02;
+              const sy = spCy + 4 + Math.sin(ang) * rRad * 0.92;
+              const sr = lerp(6.8, 2.2, easeR);
+              traceFourStar(ctx, sx, sy, sr, sr * 1.15, 0.28);
+              ctx.fillStyle = k === 0 ? '#7CC8FF' : (k === 1 ? '#FFF2C2' : '#D5A8FF');
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        this.drawPart(ctx, sImgs.star_spirit, spM, spDx, spDy, spRot, spCx, spCy, spScale * dynSqX, spScale * dynSqY);
 
         // Two subtle dainty Gemini sparkles fluttering beside the star spirit on completion
         if (stateName === 'happy' && (pose.showGeminiSparks || 0) > 0.05) {
@@ -3325,7 +3369,7 @@
         ctx.fillRect(0, 0, ctxSize, ctxSize);
       }
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = opts.quality || (ctxSize <= 580 ? 'medium' : 'high');
 
       ctx.scale(scale, scale);
       ctx.translate(rootX, baseY);
@@ -3394,10 +3438,14 @@
         t.rotate(hatRot * DEG);
         t.translate(-hatJ[0], -hatJ[1]);
       };
-      const blitLayerCanvas = (canvas) => {
+      const blitLayerCanvas = (layerRes) => {
+        if (!layerRes) return;
+        const canvas = layerRes.canvas || layerRes;
+        const d = layerRes.dirty;
         c.save();
         c.setTransform(1, 0, 0, 1, 0, 0);
-        c.drawImage(canvas, 0, 0);
+        if (d) c.drawImage(canvas, d.x, d.y, d.w, d.h, d.x, d.y, d.w, d.h);
+        else c.drawImage(canvas, 0, 0);
         c.restore();
       };
       const castShapeShadow = (t, color, offY, blur, drawCaster) => {

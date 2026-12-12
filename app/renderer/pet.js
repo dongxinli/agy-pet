@@ -18,13 +18,39 @@
 
   const sound = new window.AgySoundFX();
   const rigEngine = new window.AgyLiveRigEngine(rigCanvas);
-  rigEngine.onPettingHeart = (u, v) => {
+  rigEngine.onPettingHeart = (u, v, isDeep) => {
     const su = getMirrorFlag() === -1 ? 1 - u : u;
-    spawnSparkles('heart', 2, 22 + su * metrics.petBox, 16 + v * metrics.petBox);
+    const px = 22 + su * metrics.petBox;
+    const py = 16 + v * metrics.petBox;
+    spawnSparkles('heart', isDeep ? 3 : 2, px, py);
+    if (isDeep) {
+      spawnSparkles('star', 2, px, py);
+      const now = performance.now();
+      if (!settings.dnd && settings.soundEnabled && now - lastDeepPetSoundAt > 2200) {
+        lastDeepPetSoundAt = now;
+        sound.play('cheek');
+      }
+    }
   };
   rigEngine.onEarInteract = (_side, u, v, isPoke) => {
     const su = getMirrorFlag() === -1 ? 1 - u : u;
     spawnSparkles('star', isPoke ? 3 : 1, 22 + su * metrics.petBox, 18 + v * metrics.petBox);
+  };
+  rigEngine.onStarInteract = (u, v, isPoke) => {
+    const su = getMirrorFlag() === -1 ? 1 - u : u;
+    spawnSparkles('star', isPoke ? 5 : 2, 22 + su * metrics.petBox, 18 + v * metrics.petBox);
+  };
+  rigEngine.onPartInteract = (zone, _side, u, v) => {
+    const su = getMirrorFlag() === -1 ? 1 - u : u;
+    const px = 22 + su * metrics.petBox;
+    const py = 18 + v * metrics.petBox;
+    if (zone === 'cheek') {
+      spawnSparkles('heart', 2, px, py);
+    } else if (zone === 'hat') {
+      spawnSparkles('star', 4, px, py);
+    } else if (zone === 'feet') {
+      spawnSparkles('star', 3, px, py);
+    }
   };
   const mediaPlayer = new window.AgyMediaPlayer(mediaStage, () => {
     window.agyPet.notifyClipEnded();
@@ -89,7 +115,11 @@
 
   const particles = [];
   let particleAcc = 0;
+  let nightDustAcc = 0;
   let keySparkAcc = 0;
+  let lastSeenToolAt = 0;
+  let lastToolPulseSoundAt = 0;
+  let lastDeepPetSoundAt = 0;
 
   function applyMetrics(m) {
     if (!m) return;
@@ -308,7 +338,7 @@
       const rawU = (clientX - hr.left) / hr.width;
       const u = getMirrorFlag() === -1 ? 1 - rawU : rawU;
       const v = (clientY - hr.top) / hr.height;
-      if (rigEngine.hitTestEar(u, v)) return true;
+      if (rigEngine.hitTestEar(u, v) || rigEngine.hitTestStarSpirit(u, v)) return true;
     }
     const nx = (clientX - (hr.left + hr.width / 2)) / (hr.width * 0.39);
     const ny = (clientY - (hr.top + hr.height * 0.50)) / (hr.height * 0.47);
@@ -317,6 +347,7 @@
 
   hitbox.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    wakeRenderLoop();
     const now = performance.now();
     const caughtFlying = throwState;
     throwState = null;
@@ -369,6 +400,7 @@
     // Feed normalized cursor brush coordinates into soft-body hair/ears/Lolita-skirt physics!
     const hr = hitbox.getBoundingClientRect();
     if (hr.width > 0 && hr.height > 0 && !drag.dragging) {
+      wakeRenderLoop();
       const eyeCx = hr.left + hr.width * 0.5;
       const eyeCy = hr.top + hr.height * 0.41;
       lastWorldGaze = {
@@ -489,12 +521,32 @@
       const clickV = drag.downV;
       clickTimer = setTimeout(() => {
         clickTimer = null;
-        const earSide = activePack.kind === 'live-rig' ? rigEngine.hitTestEar(clickU, clickV) : null;
-        if (earSide) {
-          rigEngine.pokeEar(earSide, 1.18, clickU, clickV);
-          triggerSquash(0.92, 'floor');
-          if (!settings.dnd && settings.soundEnabled) sound.play('pop');
-          return;
+        if (activePack.kind === 'live-rig') {
+          const hit = rigEngine.hitTestInteractiveZone(clickU, clickV);
+          if (hit) {
+            let sfx = 'pop';
+            if (hit.zone === 'star') {
+              rigEngine.pokeStarSpirit(1.18, clickU, clickV);
+              triggerSquash(0.95, 'floor');
+              sfx = 'star';
+            } else if (hit.zone === 'ear') {
+              rigEngine.pokeEar(hit.side, 1.18, clickU, clickV);
+              triggerSquash(0.92, 'floor');
+            } else if (hit.zone === 'cheek') {
+              rigEngine.pokeCheek(hit.side, 1.12, clickU, clickV);
+              triggerSquash(0.93, 'floor');
+              sfx = 'cheek';
+            } else if (hit.zone === 'hat') {
+              rigEngine.pokeHat(hit.side, 1.15, clickU, clickV);
+              triggerSquash(0.91, 'floor');
+              sfx = 'hat';
+            } else if (hit.zone === 'feet') {
+              rigEngine.pokeFeet(hit.side, 1.12, clickU, clickV);
+              triggerSquash(0.90, 'floor');
+            }
+            if (!settings.dnd && settings.soundEnabled) sound.play(sfx);
+            return;
+          }
         }
         triggerSquash(0.79, 'floor');
         tiltSpring.v += (Math.random() < 0.5 ? -1 : 1) * 78;
@@ -653,6 +705,31 @@
       });
     }
 
+    // Subtle sparse dream-stardust drift at night during calm celestial-mage idle (never blocks face)
+    if (isMageRig && pose === 'idle' && !drag.dragging && !throwState && rigEngine.getEffectiveNightFactor() > 0.35) {
+      nightDustAcc += dt;
+      if (nightDustAcc >= 3.8) {
+        nightDustAcc = 0;
+        const side = Math.random() < 0.5 ? 0.14 + Math.random() * 0.16 : 0.72 + Math.random() * 0.18;
+        particles.push({
+          kind: 'stardust',
+          x: 22 + side * metrics.petBox,
+          y: 22 + (0.28 + Math.random() * 0.56) * metrics.petBox,
+          vx: (Math.random() - 0.5) * 6,
+          vy: -7 - Math.random() * 5,
+          gravity: 0,
+          size: 2.1 + Math.random() * 1.4,
+          rot: Math.random() * Math.PI,
+          vrot: 0.7,
+          life: 0,
+          maxLife: 2.4 + Math.random() * 0.9,
+          color: Math.random() < 0.5 ? '#E6F2FF' : '#FFF3CC'
+        });
+      }
+    } else {
+      nightDustAcc = 0;
+    }
+
     // Synchronized typing key-sparks while hands tap the starry holographic keyboard (legacy v7 rig only)
     if (!isMageRig && pose === 'working') {
       keySparkAcc += dt;
@@ -671,8 +748,10 @@
         fxCtx.clearRect(0, 0, w, h);
         fxHasContent = false;
       }
+      if (fxCanvas.style.display !== 'none') fxCanvas.style.display = 'none';
       return;
     }
+    if (fxCanvas.style.display === 'none') fxCanvas.style.display = '';
     fxHasContent = true;
     fxCtx.clearRect(0, 0, w, h);
 
@@ -725,6 +804,20 @@
         fxCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
         fxCtx.arc(p.x + r * 0.6, p.y + 1, r * 0.72, 0, Math.PI * 2);
         fxCtx.fill();
+      } else if (p.kind === 'stardust') {
+        fxCtx.globalAlpha = alpha * 0.52;
+        fxCtx.translate(p.x, p.y);
+        fxCtx.rotate(p.rot || nowSec);
+        fxCtx.fillStyle = p.color;
+        fxCtx.beginPath();
+        for (let k = 0; k < 8; k += 1) {
+          const r = k % 2 === 0 ? p.size : p.size * 0.28;
+          const a = (k * Math.PI) / 4;
+          if (k === 0) fxCtx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else fxCtx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        fxCtx.closePath();
+        fxCtx.fill();
       } else if (p.kind === 'heart') {
         fxCtx.translate(p.x, p.y);
         const s = p.size * 1.45;
@@ -760,23 +853,59 @@
   let lastAuraTransform = '';
   let lastAuraOpacity = '';
   let lastNow = performance.now();
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const activePose = currentEffectivePose();
-    const highFps =
-      drag.dragging ||
-      Boolean(throwState) ||
-      Boolean(wanderState) ||
-      activePose === 'spin' ||
-      activePose === 'done' ||
-      (activePack.kind === 'live-rig' && rigEngine.needsHighFps());
-    // Cap redraw cadence on high-refresh displays (e.g. 220/240 Hz): 120 fps during dense GPU-baked spin
-    // (including its graceful 0.0-deg wrap-up), 60 fps active, 30 fps calm idle.
+  let frameRafId = 0;
+  let frameTimerId = 0;
+
+  function computeTargetFps(activePose) {
     const isSpinRendering = activePose === 'spin' || (activePack.kind === 'live-rig' && rigEngine.rigState === 'spin');
-    const minIntervalMs = isSpinRendering ? 7.8 : (highFps ? 15.6 : 32.0);
+    if (isSpinRendering) return 120;
+    const hasActiveParticles = particles.some((p) => p.kind !== 'stardust');
+    if (drag.dragging || Boolean(throwState) || Boolean(wanderState) || hasActiveParticles) {
+      return 60;
+    }
+    if (activePack.kind === 'live-rig') {
+      return rigEngine.getTargetFps();
+    }
+    return activePose === 'done' ? 32 : 12;
+  }
+
+  function scheduleNextTick(targetFps) {
+    if (frameRafId || frameTimerId) return;
+    if (targetFps >= 55) {
+      frameRafId = requestAnimationFrame(frame);
+    } else {
+      // Sleep cleanly via timer for 28-32fps casting/near-gaze, 20fps fidgets, 12fps far-gaze, or 210ms (20-slot) calm idle!
+      const delayMs = targetFps >= 26 ? 30 : (targetFps >= 18 ? 48 : (targetFps >= 10 ? 80 : 206));
+      frameTimerId = setTimeout(() => {
+        frameTimerId = 0;
+        frameRafId = requestAnimationFrame(frame);
+      }, delayMs);
+    }
+  }
+
+  function wakeRenderLoop() {
+    if (frameTimerId) {
+      clearTimeout(frameTimerId);
+      frameTimerId = 0;
+      if (!frameRafId) frameRafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function frame(now) {
+    frameRafId = 0;
+    const activePose = currentEffectivePose();
+    const targetFps = computeTargetFps(activePose);
+    // Cap redraw cadence: 120 fps spin, 60 fps interaction, 28-32 fps casting/near-gaze, 20 fps fidgets, 12 fps far-gaze, 4.76 fps calm idle.
+    const minIntervalMs = targetFps >= 100
+      ? 7.8
+      : (targetFps >= 55 ? 15.6 : (targetFps >= 26 ? 29.0 : (targetFps >= 18 ? 46.0 : (targetFps >= 10 ? 78.0 : 202.0))));
     const elapsedMs = now - lastNow;
-    if (elapsedMs < minIntervalMs) return;
-    const dt = Math.min(elapsedMs / 1000, P.CONSTANTS.MAX_STEP_DT);
+    if (elapsedMs < minIntervalMs) {
+      scheduleNextTick(targetFps);
+      return;
+    }
+    const animDt = Math.min(elapsedMs / 1000, 0.25);
+    const dt = Math.min(animDt, P.CONSTANTS.MAX_STEP_DT);
     lastNow = now;
     const nowSec = now / 1000;
 
@@ -834,6 +963,7 @@
         const dvx = res.vx - preVx;
         const dvy = Math.abs(res.vy - preVy);
         rigEngine.addImpulse(dvx, edge === 'ceiling' ? -dvy * 0.7 : dvy, mirrorFlagNow);
+        rigEngine.notifyImpact(edge, res.hit.speed);
         if (edge === 'left' || edge === 'right') {
           const wallSign = edge === 'left' ? 1 : -1;
           tiltSpring.v += wallSign * P.clamp(res.hit.speed * 0.28, 70, 320);
@@ -842,12 +972,13 @@
           triggerSquash(P.landingSquash(res.hit.speed), edge);
           spawnSparkles('star', 4);
         }
-        if (res.hit.speed > 430) sound.play('bonk');
+        if (res.hit.speed > 430 && !settings.dnd && settings.soundEnabled) sound.play('bonk');
       }
 
       if (hitFloor && !throwState.prevGrounded && preVy > 190) {
         triggerSquash(P.landingSquash(preVy), 'floor');
         rigEngine.addImpulse(0, preVy * 1.15, mirrorFlagNow);
+        rigEngine.notifyLanded(preVy);
       }
       throwState.prevGrounded = hitFloor;
       syncPoseDisplay();
@@ -855,6 +986,7 @@
       if (res.atRest) {
         throwState = null;
         P.stepSpring1D(tiltSpring, 0, 14.5, 0.58, dt, -34, 34);
+        rigEngine.notifyLanded(210);
         syncPoseDisplay();
         nextWanderDecisionAt = now + 8000;
       } else if (hitFloor || (settings.zeroGravity && Math.hypot(res.vx, res.vy) < 240)) {
@@ -884,7 +1016,16 @@
     }
 
     const pose = currentEffectivePose();
-    let floatY = Math.sin(nowSec * 2.15) * (wanderState ? 4.2 : 2.6);
+    const isMageIdle =
+      activePack.kind === 'live-rig' &&
+      activePack.rig?.kind === 'celestial-mage' &&
+      pose === 'idle' &&
+      !wanderState &&
+      !drag.dragging &&
+      !throwState;
+    // Celestial-mage renderer already provides a silky 4.2s Antigravity hover cycle (`idleFloat = sin(u*TAU)*5.2`),
+    // so skip extra off-frequency DOM/canvas floatY in calm idle (cleaner rhythm & zero hoverAura style churn!).
+    let floatY = isMageIdle ? 0 : Math.sin(nowSec * 2.15) * (wanderState ? 4.2 : 2.6);
     if (pose === 'done' || pose === 'sleep' || pose === 'spin' || drag.dragging || throwState) {
       floatY = 0;
     }
@@ -926,16 +1067,18 @@
       motionRig.style.transform = domTransform;
     }
 
-    // Step & render v7 complete-layer Live2D puppet with 17-DOF coupled secondary spring physics
+    // Step & render v7/v8 complete-layer Live2D puppet with 17-DOF coupled secondary spring physics
     if (isLiveRig) {
       rigEngine.setFloatOffset(rigFloatCss);
       rigEngine.setCursorGaze(lastWorldGaze.gx, lastWorldGaze.gy, lastWorldGaze.dist, mirrorFlag);
-      rigEngine.setMotionTelemetry(worldVx, worldVy, mirrorFlag, dt);
-      rigEngine.step(dt, now);
+      rigEngine.setMotionTelemetry(worldVx, worldVy, mirrorFlag, animDt);
+      rigEngine.step(animDt, now);
       rigEngine.render();
     }
 
-    const nextAuraTransform = `translateX(-50%) scale(${(1 - floatY * 0.02).toFixed(3)})`;
+    const nextAuraTransform = isMageIdle
+      ? 'translateX(-50%)'
+      : `translateX(-50%) scale(${(1 - floatY * 0.02).toFixed(2)})`;
     const nextAuraOpacity = drag.dragging || throwState ? '0.16' : '0.88';
     if (nextAuraTransform !== lastAuraTransform) {
       lastAuraTransform = nextAuraTransform;
@@ -946,11 +1089,40 @@
       hoverAura.style.opacity = nextAuraOpacity;
     }
 
-    updateParticlesAndDraw(dt, nowSec, pose);
+    updateParticlesAndDraw(animDt, nowSec, pose);
+    scheduleNextTick(computeTargetFps(pose));
+  }
+
+  function syncSnapshotTelemetry(snapshot) {
+    if (!snapshot) return;
+    renderStatusPill(snapshot);
+    rigEngine.setUnreadError(Boolean(snapshot.counts && snapshot.counts.unreadError > 0));
+    const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+    let newestToolAt = lastSeenToolAt;
+    let newestSession = null;
+    for (const s of sessions) {
+      if (s && s.status === 'running' && Number(s.lastToolAt) > newestToolAt) {
+        newestToolAt = Number(s.lastToolAt);
+        newestSession = s;
+      }
+    }
+    if (newestSession && lastSeenToolAt > 0) {
+      const isToolErr = newestSession.phase === 'tool_error';
+      rigEngine.notifyToolPulse(isToolErr);
+      const now = performance.now();
+      if (!settings.dnd && settings.soundEnabled && now - lastToolPulseSoundAt > 2000) {
+        lastToolPulseSoundAt = now;
+        sound.play('pulse');
+      }
+    }
+    if (newestToolAt > lastSeenToolAt) {
+      lastSeenToolAt = newestToolAt;
+    }
   }
 
   window.agyPet.onInit((data) => {
     settings = { ...settings, ...(data.settings || {}) };
+    rigEngine.setZeroGravity(Boolean(settings.zeroGravity));
     if (data.displays) displays = data.displays;
     applyMetrics(data.metrics);
     if (data.position) {
@@ -966,7 +1138,13 @@
     mediaPlayer.setPack(activePack.kind === 'media' ? activePack : null);
     targetPose = data.pose || 'idle';
     syncPoseDisplay(true);
-    renderStatusPill(data.snapshot);
+    if (data.snapshot) {
+      const sessions = Array.isArray(data.snapshot.sessions) ? data.snapshot.sessions : [];
+      for (const s of sessions) {
+        if (s && Number(s.lastToolAt) > lastSeenToolAt) lastSeenToolAt = Number(s.lastToolAt);
+      }
+      syncSnapshotTelemetry(data.snapshot);
+    }
   });
 
   window.agyPet.onDisplays((d) => {
@@ -981,7 +1159,10 @@
   });
 
   window.agyPet.onSettings((data) => {
-    if (data.settings) settings = { ...settings, ...data.settings };
+    if (data.settings) {
+      settings = { ...settings, ...data.settings };
+      rigEngine.setZeroGravity(Boolean(settings.zeroGravity));
+    }
     if (data.metrics) applyMetrics(data.metrics);
     if (data.position) {
       bodyPos.x = data.position.x + metrics.marginX;
@@ -994,21 +1175,25 @@
 
   window.agyPet.onState((data) => {
     if (!data) return;
+    wakeRenderLoop();
     targetPose = data.pose || 'idle';
     if (targetPose !== 'idle') {
       wanderState = null;
       idleSpinUntil = 0;
     }
     syncPoseDisplay();
-    if (data.snapshot) renderStatusPill(data.snapshot);
+    if (data.snapshot) syncSnapshotTelemetry(data.snapshot);
   });
 
-  window.agyPet.onSnapshot((snapshot) => renderStatusPill(snapshot));
+  window.agyPet.onSnapshot((snapshot) => syncSnapshotTelemetry(snapshot));
   window.agyPet.onBubble((payload) => showBubble(payload));
   window.agyPet.onSound((kind) => sound.play(kind));
   if (typeof window.agyPet.onCursorGaze === 'function') {
     window.agyPet.onCursorGaze((g) => {
-      if (g && !drag.dragging) lastWorldGaze = g;
+      if (g && !drag.dragging) {
+        lastWorldGaze = g;
+        if ((Number(g.dist) || 9999) < 380) wakeRenderLoop();
+      }
     });
   }
 
@@ -1030,6 +1215,6 @@
     }
   });
 
-  requestAnimationFrame(frame);
+  frameRafId = requestAnimationFrame(frame);
   window.agyPet.ready();
 })();
