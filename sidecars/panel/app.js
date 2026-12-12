@@ -15,6 +15,8 @@
   const resetBtn = document.getElementById('btn-reset');
   const zeroGBtn = document.getElementById('btn-zero-g');
   const zeroGLabelEl = document.getElementById('zero-g-label');
+  const autoLaunchBtn = document.getElementById('btn-auto-launch');
+  const autoLaunchLabelEl = document.getElementById('auto-launch-label');
   const refreshBtn = document.getElementById('btn-refresh');
 
   const cntRunningEl = document.getElementById('cnt-running');
@@ -60,7 +62,7 @@
 
   function setBusy(flag) {
     busy = flag;
-    for (const el of [openBtn, hideBtn, quitBtn, panelBtn, resetBtn, zeroGBtn, ...scaleBtns, ...poseBtns]) {
+    for (const el of [openBtn, hideBtn, quitBtn, panelBtn, resetBtn, zeroGBtn, autoLaunchBtn, ...scaleBtns, ...poseBtns]) {
       el.disabled = flag;
     }
   }
@@ -101,6 +103,9 @@
     const zeroG = Boolean(snap.settings?.zeroGravity);
     zeroGBtn.setAttribute('aria-pressed', zeroG ? 'true' : 'false');
     zeroGLabelEl.textContent = zeroG ? '开启' : '关闭';
+    const autoLaunch = snap.settings?.autoLaunchOnStartup !== false;
+    autoLaunchBtn.setAttribute('aria-pressed', autoLaunch ? 'true' : 'false');
+    autoLaunchLabelEl.textContent = autoLaunch ? '开启' : '关闭';
     panelBtn.textContent = snap.panelVisible ? '收起悬浮看板' : '悬浮项目看板';
     metaLineEl.textContent = snap.pid ? `v1.0.0 · PID ${snap.pid}` : 'v1.0.0 · 透明桌面伴侣';
   }
@@ -146,6 +151,7 @@
   panelBtn.addEventListener('click', () => sendControl({ action: 'panel' }));
   resetBtn.addEventListener('click', () => sendControl({ action: 'reset_position' }));
   zeroGBtn.addEventListener('click', () => sendControl({ action: 'toggle_zero_gravity' }));
+  autoLaunchBtn.addEventListener('click', () => sendControl({ action: 'toggle_auto_launch' }));
   refreshBtn.addEventListener('click', () => refreshStatus());
 
   for (const btn of poseBtns) {

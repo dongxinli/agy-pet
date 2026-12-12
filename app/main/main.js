@@ -33,6 +33,7 @@ const {
 } = require('../core/config');
 const { StateStore } = require('../core/state-store');
 const { scanPacks } = require('../core/pack-loader');
+const { writeSessionPause } = require('../core/lifecycle');
 const { createTrayIcon } = require('./tray-icon');
 
 function formatStatusReport(snapshot) {
@@ -703,6 +704,12 @@ function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
           checked: settings.alwaysOnTop,
           click: (item) => updateSetting('alwaysOnTop', item.checked)
         },
+        {
+          label: '开启 Antigravity 时自动打开',
+          type: 'checkbox',
+          checked: settings.autoLaunchOnStartup !== false,
+          click: (item) => updateSetting('autoLaunchOnStartup', item.checked)
+        },
         { type: 'separator' },
         {
           label: 'Windows 系统通知',
@@ -758,7 +765,7 @@ function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
       click: () => {
         try {
           ensureDataDirs();
-          fs.writeFileSync(PAUSED_FILE, String(Date.now()), 'utf8');
+          writeSessionPause(DATA_DIR);
         } catch {
           // ignore
         }
@@ -933,6 +940,16 @@ function handleControlCommand(body = {}) {
     updateSetting('zeroGravity', !settings.zeroGravity);
     return { ok: true, zeroGravity: settings.zeroGravity };
   }
+  if (action === 'set_auto_launch') {
+    const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+    updateSetting('autoLaunchOnStartup', enabled);
+    return { ok: true, autoLaunchOnStartup: settings.autoLaunchOnStartup !== false };
+  }
+  if (action === 'toggle_auto_launch') {
+    const next = !(settings.autoLaunchOnStartup !== false);
+    updateSetting('autoLaunchOnStartup', next);
+    return { ok: true, autoLaunchOnStartup: settings.autoLaunchOnStartup !== false };
+  }
   return { ok: false, error: 'unknown_action' };
 }
 
@@ -958,6 +975,7 @@ function startEventBridgeServer() {
           status: snap.statusText,
           counts: snap.counts,
           settings: {
+            autoLaunchOnStartup: settings.autoLaunchOnStartup !== false,
             scale: settings.scale,
             zeroGravity: settings.zeroGravity,
             dragSpring: settings.dragSpring

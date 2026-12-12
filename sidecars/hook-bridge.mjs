@@ -1,19 +1,27 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const DATA_DIR =
-  (process.env.AGY_PET_DATA_DIR && String(process.env.AGY_PET_DATA_DIR).trim()) ||
-  path.join(os.homedir(), '.agy-pet');
-const RUNTIME_FILE = path.join(DATA_DIR, 'runtime.json');
-const PAUSED_FILE = path.join(DATA_DIR, 'paused.flag');
+
+const {
+  getDefaultDataDir,
+  readAutoLaunchSetting,
+  readPauseState,
+  readRuntime,
+  removeRuntimeIfMatches,
+  readRecentLaunchAttempt,
+  recordLaunchAttempt,
+  spawnElectronPet
+} = require('../app/core/lifecycle');
+
+const DATA_DIR = getDefaultDataDir();
 const EVENTS_FILE = path.join(DATA_DIR, 'events.ndjson');
 
 function getSafeResponse(hookEventName) {
@@ -38,41 +46,13 @@ function readStdin() {
   });
 }
 
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err && err.code === 'EPERM';
-  }
-}
-
-function getElectronBinary() {
-  const exeName = process.platform === 'win32' ? 'electron.exe' : 'electron';
-  const candidate = path.join(PLUGIN_ROOT, 'node_modules', 'electron', 'dist', exeName);
-  return fs.existsSync(candidate) ? candidate : '';
-}
-
 function tryAutoWakePet() {
   if (process.env.AGY_PET_NO_AUTOWAKE === '1') return;
-  if (fs.existsSync(PAUSED_FILE)) return;
-  const electronBin = getElectronBinary();
-  if (!electronBin) return;
-  try {
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
-    const child = spawn(electronBin, [PLUGIN_ROOT], {
-      cwd: PLUGIN_ROOT,
-      env: cleanEnv,
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore'
-    });
-    child.unref();
-  } catch {
-    // ignore wake failure
-  }
+  if (!readAutoLaunchSetting(DATA_DIR)) return;
+  if (readPauseState(DATA_DIR)) return;
+  if (readRecentLaunchAttempt(DATA_DIR)) return;
+  recordLaunchAttempt(DATA_DIR);
+  spawnElectronPet(PLUGIN_ROOT, DATA_DIR);
 }
 
 function postToDaemon(runtime, bodyStr) {
@@ -92,14 +72,14 @@ function postToDaemon(runtime, bodyStr) {
       },
       (res) => {
         res.resume();
-        res.on('end', resolve);
+        res.on('end', () => resolve({ ok: res.statusCode === 200 }));
       }
     );
     req.on('timeout', () => {
       req.destroy();
-      resolve();
+      resolve({ ok: false, error: 'timeout' });
     });
-    req.on('error', resolve);
+    req.on('error', (err) => resolve({ ok: false, error: err?.code || err?.message || 'error' }));
     req.end(bodyStr);
   });
 }
@@ -120,16 +100,13 @@ async function main() {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       fs.appendFileSync(EVENTS_FILE, `${serialized}\n`, 'utf8');
 
-      let aliveRuntime = null;
-      if (fs.existsSync(RUNTIME_FILE)) {
-        const runtime = JSON.parse(fs.readFileSync(RUNTIME_FILE, 'utf8'));
-        if (runtime && runtime.port && isProcessAlive(Number(runtime.pid))) {
-          aliveRuntime = runtime;
-        }
-      }
-
+      const aliveRuntime = readRuntime(DATA_DIR);
       if (aliveRuntime) {
-        await postToDaemon(aliveRuntime, serialized);
+        const res = await postToDaemon(aliveRuntime, serialized);
+        if (!res.ok && String(res.error || '').includes('ECONNREFUSED')) {
+          removeRuntimeIfMatches(DATA_DIR, aliveRuntime.pid);
+          tryAutoWakePet();
+        }
       } else {
         tryAutoWakePet();
       }

@@ -5,178 +5,39 @@
  * gracefully shuts it down when the plugin is toggled off or Antigravity exits,
  * and exposes `agy_pet_control` for conversational control.
  */
-import { execFile, spawn } from 'node:child_process';
-import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const DATA_DIR =
-  (process.env.AGY_PET_DATA_DIR && String(process.env.AGY_PET_DATA_DIR).trim()) ||
-  path.join(os.homedir(), '.agy-pet');
-const RUNTIME_FILE = path.join(DATA_DIR, 'runtime.json');
-const PAUSED_FILE = path.join(DATA_DIR, 'paused.flag');
-const LEASES_DIR = path.join(DATA_DIR, 'host-leases');
 
+const {
+  getDefaultDataDir,
+  isLivePid,
+  readAutoLaunchSetting,
+  writeAutoLaunchSetting,
+  writeHostLease,
+  removeHostLeaseAndCountRemaining,
+  readPauseState,
+  resolveStartupPause,
+  readRuntime,
+  requestDaemon,
+  ensurePetHealthy
+} = require('../app/core/lifecycle');
+
+const DATA_DIR = getDefaultDataDir();
+const HOST_STARTED_AT = Date.now();
 const SUPPORTED_MCP_VERSIONS = new Set(['2025-03-26', '2024-11-05', '2024-10-07']);
 const DEFAULT_MCP_VERSION = '2024-11-05';
-const LEASE_FILE = path.join(LEASES_DIR, `mcp-${process.pid}.json`);
 
 let shuttingDown = false;
 let framingMode = 'line';
 let rawBuffer = Buffer.alloc(0);
 let watchTimer = null;
-
-function isLivePid(pid) {
-  const num = Number(pid);
-  if (!Number.isInteger(num) || num <= 0) return false;
-  try {
-    process.kill(num, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
-
-function getElectronBinary() {
-  const exeName = process.platform === 'win32' ? 'electron.exe' : 'electron';
-  const candidate = path.join(PLUGIN_ROOT, 'node_modules', 'electron', 'dist', exeName);
-  return fs.existsSync(candidate) ? candidate : '';
-}
-
-function readRuntime() {
-  try {
-    if (!fs.existsSync(RUNTIME_FILE)) return null;
-    const rt = JSON.parse(fs.readFileSync(RUNTIME_FILE, 'utf8'));
-    if (rt && rt.port && isLivePid(rt.pid)) return rt;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeHostLease() {
-  try {
-    fs.mkdirSync(LEASES_DIR, { recursive: true });
-    fs.writeFileSync(
-      LEASE_FILE,
-      JSON.stringify({ pid: process.pid, ppid: process.ppid || 0, updatedAt: Date.now() }),
-      'utf8'
-    );
-  } catch {
-    // ignore
-  }
-}
-
-function removeHostLeaseAndCountRemaining() {
-  try {
-    if (fs.existsSync(LEASE_FILE)) fs.unlinkSync(LEASE_FILE);
-  } catch {
-    // ignore
-  }
-  try {
-    if (!fs.existsSync(LEASES_DIR)) return 0;
-    let liveCount = 0;
-    for (const file of fs.readdirSync(LEASES_DIR)) {
-      if (!file.endsWith('.json')) continue;
-      const full = path.join(LEASES_DIR, file);
-      try {
-        const data = JSON.parse(fs.readFileSync(full, 'utf8'));
-        if (isLivePid(data.pid)) {
-          liveCount += 1;
-        } else {
-          fs.unlinkSync(full);
-        }
-      } catch {
-        try {
-          fs.unlinkSync(full);
-        } catch {
-          // ignore
-        }
-      }
-    }
-    return liveCount;
-  } catch {
-    return 0;
-  }
-}
-
-function ensurePetRunning(forceUnpause = false) {
-  if (shuttingDown) return false;
-  if (forceUnpause && fs.existsSync(PAUSED_FILE)) {
-    try {
-      fs.unlinkSync(PAUSED_FILE);
-    } catch {
-      // ignore
-    }
-  }
-  if (!forceUnpause && fs.existsSync(PAUSED_FILE)) return false;
-  if (readRuntime()) return true;
-
-  const electronBin = getElectronBinary();
-  if (!electronBin) return false;
-  try {
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
-    const child = spawn(electronBin, [PLUGIN_ROOT], {
-      cwd: PLUGIN_ROOT,
-      env: cleanEnv,
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore'
-    });
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function requestDaemon(pathname, method = 'GET', bodyObj = null) {
-  return new Promise((resolve) => {
-    const rt = readRuntime();
-    if (!rt) {
-      resolve({ ok: false, error: 'pet_not_running' });
-      return;
-    }
-    const bodyStr = bodyObj ? JSON.stringify(bodyObj) : '';
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: Number(rt.port),
-        path: pathname,
-        method,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Length': Buffer.byteLength(bodyStr),
-          'X-Agy-Pet-Token': String(rt.token || '')
-        },
-        timeout: 1200
-      },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-          } catch {
-            resolve({ ok: res.statusCode === 200 });
-          }
-        });
-      }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ ok: false, error: 'timeout' });
-    });
-    req.on('error', (err) => resolve({ ok: false, error: err.message }));
-    if (bodyStr) req.write(bodyStr);
-    req.end();
-  });
-}
+let watchBusy = false;
 
 async function isOneShotCliParent() {
   if (process.platform !== 'win32' || !process.ppid) return false;
@@ -200,13 +61,23 @@ async function isOneShotCliParent() {
 const CONTROL_TOOL = {
   name: 'agy_pet_control',
   description:
-    'Control or inspect the Agy Pet desktop companion (show/hide pet, open task board, play poses, adjust scale, toggle zero-gravity throw, or query project statuses).',
+    'Control or inspect the Agy Pet desktop companion (show/hide pet, open task board, play poses, adjust scale, toggle zero-gravity throw, toggle auto-launch on Antigravity startup, or query project statuses).',
   inputSchema: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['status', 'show', 'hide', 'panel', 'play', 'reset_position', 'set_scale', 'toggle_zero_gravity'],
+        enum: [
+          'status',
+          'show',
+          'hide',
+          'panel',
+          'play',
+          'reset_position',
+          'set_scale',
+          'toggle_zero_gravity',
+          'set_auto_launch'
+        ],
         description: 'Control command to execute on the desktop pet.'
       },
       pose: {
@@ -217,6 +88,10 @@ const CONTROL_TOOL = {
       scale: {
         type: 'number',
         description: 'Window scale multiplier (0.75 to 1.6) when action is "set_scale".'
+      },
+      autoLaunch: {
+        type: 'boolean',
+        description: 'Whether to auto-open Agy Pet when Antigravity starts (used with action "set_auto_launch").'
       }
     },
     required: ['action']
@@ -225,27 +100,54 @@ const CONTROL_TOOL = {
 
 async function handleToolCall(args = {}) {
   const action = String(args.action || 'status');
-  if (action === 'show') {
-    ensurePetRunning(true);
-    await new Promise((r) => setTimeout(r, 450));
-    let res = await requestDaemon('/control', 'POST', { action: 'show' });
-    if (!res.ok && String(res.error || '').includes('ECONNREFUSED')) {
-      try { fs.unlinkSync(RUNTIME_FILE); } catch { /* ignore stale recycled-PID runtime */ }
-      ensurePetRunning(true);
-      await new Promise((r) => setTimeout(r, 800));
-      res = await requestDaemon('/control', 'POST', { action: 'show' });
+  if (action === 'set_auto_launch') {
+    const enabled = args.autoLaunch !== undefined ? Boolean(args.autoLaunch) : true;
+    const saved = writeAutoLaunchSetting(DATA_DIR, enabled);
+    if (readRuntime(DATA_DIR)) {
+      await requestDaemon(DATA_DIR, '/control', 'POST', { action: 'set_auto_launch', enabled: saved });
     }
-    return `Agy 桌宠已显示（${res.ok ? '在线' : '正在启动中'}）。`;
+    return saved
+      ? '已开启：每次启动 Antigravity 时自动打开 Agy 桌宠。'
+      : '已关闭：启动 Antigravity 时不再自动打开 Agy 桌宠。';
   }
-  if (!readRuntime()) {
-    ensurePetRunning(false);
-    await new Promise((r) => setTimeout(r, 500));
+  if (action === 'show') {
+    const wake = await ensurePetHealthy({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      forceUnpause: true,
+      ensureVisible: true,
+      waitForReadyMs: 3200
+    });
+    if (wake.ready) {
+      await requestDaemon(DATA_DIR, '/control', 'POST', { action: 'show' });
+    }
+    return `Agy 桌宠已显示（${wake.ready ? '在线' : '正在启动中'}）。`;
   }
   if (action === 'status') {
-    const res = await requestDaemon('/health', 'GET');
-    return JSON.stringify(res, null, 2);
+    const res = await requestDaemon(DATA_DIR, '/health', 'GET');
+    if (res && res.ok) {
+      return JSON.stringify(res, null, 2);
+    }
+    return JSON.stringify(
+      {
+        ...res,
+        paused: Boolean(readPauseState(DATA_DIR)),
+        autoLaunchOnStartup: readAutoLaunchSetting(DATA_DIR)
+      },
+      null,
+      2
+    );
   }
-  const res = await requestDaemon('/control', 'POST', {
+  if (!readRuntime(DATA_DIR) && !readPauseState(DATA_DIR)) {
+    await ensurePetHealthy({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      forceUnpause: false,
+      ensureVisible: false,
+      waitForReadyMs: 1800
+    });
+  }
+  const res = await requestDaemon(DATA_DIR, '/control', 'POST', {
     action,
     pose: args.pose,
     scale: args.scale
@@ -354,11 +256,11 @@ async function shutdownHost() {
   shuttingDown = true;
   if (watchTimer) clearInterval(watchTimer);
 
-  const remainingHosts = removeHostLeaseAndCountRemaining();
+  const remainingHosts = removeHostLeaseAndCountRemaining(DATA_DIR, process.pid);
   if (remainingHosts === 0) {
-    const rt = readRuntime();
+    const rt = readRuntime(DATA_DIR);
     if (rt) {
-      await requestDaemon('/control', 'POST', { action: 'shutdown' });
+      await requestDaemon(DATA_DIR, '/control', 'POST', { action: 'shutdown' });
       setTimeout(() => {
         if (isLivePid(rt.pid)) {
           try {
@@ -375,6 +277,52 @@ async function shutdownHost() {
   process.exit(0);
 }
 
+async function bootstrapSupervisor() {
+  if (shuttingDown) return;
+  writeHostLease(DATA_DIR, {
+    pid: process.pid,
+    ppid: process.ppid || 0,
+    startedAt: HOST_STARTED_AT
+  });
+
+  const startup = resolveStartupPause(DATA_DIR, {
+    currentHostPid: process.pid,
+    currentParentPid: process.ppid || 0,
+    processStartedAt: HOST_STARTED_AT
+  });
+
+  if (startup.autoLaunch && !startup.paused) {
+    void ensurePetHealthy({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      forceUnpause: false,
+      ensureVisible: true,
+      waitForReadyMs: 4500
+    });
+  }
+
+  watchTimer = setInterval(() => {
+    if (shuttingDown) return;
+    writeHostLease(DATA_DIR, {
+      pid: process.pid,
+      ppid: process.ppid || 0,
+      startedAt: HOST_STARTED_AT
+    });
+    if (watchBusy) return;
+    if (!readAutoLaunchSetting(DATA_DIR) || readPauseState(DATA_DIR)) return;
+    watchBusy = true;
+    void ensurePetHealthy({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      forceUnpause: false,
+      ensureVisible: false
+    }).finally(() => {
+      watchBusy = false;
+    });
+  }, 5000);
+  watchTimer.unref?.();
+}
+
 process.stdin.on('data', (chunk) => {
   const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
   rawBuffer = rawBuffer.length === 0 ? buf : Buffer.concat([rawBuffer, buf]);
@@ -389,16 +337,9 @@ process.stdin.resume();
 isOneShotCliParent()
   .then((skip) => {
     if (skip || shuttingDown) return;
-    writeHostLease();
-    ensurePetRunning(false);
-    watchTimer = setInterval(() => {
-      writeHostLease();
-      ensurePetRunning(false);
-    }, 5000);
-    watchTimer.unref?.();
+    void bootstrapSupervisor();
   })
   .catch(() => {
     if (shuttingDown) return;
-    writeHostLease();
-    ensurePetRunning(false);
+    void bootstrapSupervisor();
   });

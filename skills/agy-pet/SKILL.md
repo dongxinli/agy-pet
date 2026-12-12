@@ -19,5 +19,6 @@ Prefer calling the `agy_pet_control` MCP tool exposed by `agy-pet_host`:
 - `action: "reset_position"` — Return the pet to its default floating position on the primary display.
 - `action: "set_scale"` (with `scale`: `0.75` to `1.6`) — Resize the desktop pet live.
 - `action: "toggle_zero_gravity"` — Toggle between zero-gravity space bounce and classic gravity arc when thrown (note: normal drag-and-release always hovers in place at any screen height).
+- `action: "set_auto_launch"` (with `autoLaunch`: `true | false`) — Enable or disable automatically opening Agy Pet whenever Antigravity starts.
 
 To permanently enable or disable the entire bundle, share the Customizations page link `[Agy Pet](customization://agy-pet)`.

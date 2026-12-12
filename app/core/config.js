@@ -13,6 +13,7 @@ const BUNDLED_PACKS_DIR = path.join(PLUGIN_ROOT, 'assets', 'packs');
 const SPRITES_DIR = path.join(PLUGIN_ROOT, 'assets', 'sprites');
 const RUNTIME_FILE = path.join(DATA_DIR, 'runtime.json');
 const PAUSED_FILE = path.join(DATA_DIR, 'paused.flag');
+const LEASES_DIR = path.join(DATA_DIR, 'host-leases');
 const EVENTS_FILE = path.join(DATA_DIR, 'events.ndjson');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
@@ -24,6 +25,7 @@ const BASE_MARGIN_TOP = 132;
 const BASE_MARGIN_BOTTOM = 92;
 
 const DEFAULT_SETTINGS = {
+  autoLaunchOnStartup: true,
   scale: 1.0,
   alwaysOnTop: true,
   wanderEnabled: false,
@@ -187,6 +189,7 @@ module.exports = {
   SPRITES_DIR,
   RUNTIME_FILE,
   PAUSED_FILE,
+  LEASES_DIR,
   EVENTS_FILE,
   STATE_FILE,
   SETTINGS_FILE,
