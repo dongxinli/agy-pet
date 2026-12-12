@@ -1,0 +1,1102 @@
+{
+  "version": 8,
+  "kind": "celestial-mage",
+  "mode": "storybook-watercolor",
+  "canvasSize": 1024,
+  "padScale": 0.91,
+  "hairStars": [
+    {
+      "u": 0.6922,
+      "v": 0.7054,
+      "r": 3.1,
+      "color": "#FFF2C8",
+      "phase": 0.4,
+      "rate": 1.7,
+      "cycles": 1
+    },
+    {
+      "u": 0.7562,
+      "v": 0.7271,
+      "r": 4.0,
+      "color": "#E4F6FF",
+      "phase": 1.8,
+      "rate": 2.1,
+      "cycles": 2
+    },
+    {
+      "u": 0.8345,
+      "v": 0.7783,
+      "r": 3.3,
+      "color": "#FFF2C8",
+      "phase": 3.1,
+      "rate": 1.7,
+      "cycles": 1
+    },
+    {
+      "u": 0.7153,
+      "v": 0.814,
+      "r": 3.6,
+      "color": "#DFF4FF",
+      "phase": 4.5,
+      "rate": 2.1,
+      "cycles": 2
+    },
+    {
+      "u": 0.6157,
+      "v": 0.8605,
+      "r": 2.9,
+      "color": "#F2E6FF",
+      "phase": 5.5,
+      "rate": 1.7,
+      "cycles": 1
+    },
+    {
+      "u": 0.1779,
+      "v": 0.755,
+      "r": 3.0,
+      "color": "#E4F6FF",
+      "phase": 1.2,
+      "rate": 1.7,
+      "cycles": 1
+    },
+    {
+      "u": 0.2082,
+      "v": 0.8326,
+      "r": 3.3,
+      "color": "#FFF2C8",
+      "phase": 3.9,
+      "rate": 2.1,
+      "cycles": 2
+    }
+  ],
+  "nativeFace": {
+    "headBox": {
+      "w": 429,
+      "h": 416
+    },
+    "L": {
+      "side": -1,
+      "iris": {
+        "x": 108.0,
+        "y": 207.0,
+        "w": 50,
+        "h": 62,
+        "cx": 132.5,
+        "cy": 237.39
+      },
+      "maxShiftX": 4.2,
+      "maxShiftY": 2.6,
+      "sx0": 102.0,
+      "sx1": 157.0,
+      "vIn": 5.0,
+      "vOut": 19.0,
+      "bzOpen": [
+        [
+          84.0,
+          223.5
+        ],
+        [
+          99.43,
+          245.08
+        ],
+        [
+          138.02,
+          184.24
+        ],
+        [
+          157.0,
+          233.13
+        ]
+      ],
+      "bzSquint": [
+        [
+          89.0,
+          243.44
+        ],
+        [
+          110.52,
+          248.3
+        ],
+        [
+          136.27,
+          229.34
+        ],
+        [
+          156.0,
+          250.56
+        ]
+      ],
+      "bzClosed": [
+        [
+          90.0,
+          247.88
+        ],
+        [
+          110.12,
+          252.06
+        ],
+        [
+          132.35,
+          257.19
+        ],
+        [
+          155.0,
+          250.92
+        ]
+      ],
+      "bzBotOpen": [
+        [
+          102.0,
+          241.03
+        ],
+        [
+          104.79,
+          268.48
+        ],
+        [
+          153.31,
+          280.16
+        ],
+        [
+          157.0,
+          248.88
+        ]
+      ],
+      "cheekCenter": [
+        132.5,
+        274.0
+      ]
+    },
+    "R": {
+      "side": 1,
+      "iris": {
+        "x": 236.0,
+        "y": 213.0,
+        "w": 59,
+        "h": 65,
+        "cx": 265.0,
+        "cy": 244.86
+      },
+      "maxShiftX": 4.8,
+      "maxShiftY": 2.9,
+      "sx0": 232.0,
+      "sx1": 301.0,
+      "vIn": 5.0,
+      "vOut": 19.0,
+      "bzOpen": [
+        [
+          232.0,
+          238.7
+        ],
+        [
+          258.07,
+          188.93
+        ],
+        [
+          293.33,
+          248.08
+        ],
+        [
+          319.0,
+          245.5
+        ]
+      ],
+      "bzSquint": [
+        [
+          228.0,
+          254.49
+        ],
+        [
+          256.61,
+          232.15
+        ],
+        [
+          285.8,
+          262.11
+        ],
+        [
+          314.0,
+          257.08
+        ]
+      ],
+      "bzClosed": [
+        [
+          231.0,
+          257.18
+        ],
+        [
+          258.37,
+          263.41
+        ],
+        [
+          286.56,
+          264.31
+        ],
+        [
+          313.0,
+          261.12
+        ]
+      ],
+      "bzBotOpen": [
+        [
+          232.0,
+          249.72
+        ],
+        [
+          232.76,
+          284.44
+        ],
+        [
+          292.51,
+          284.75
+        ],
+        [
+          301.0,
+          252.75
+        ]
+      ],
+      "cheekCenter": [
+        265.0,
+        283.0
+      ]
+    },
+    "mouth": {
+      "smile": {
+        "x": 166.0,
+        "y": 295.0,
+        "w": 45,
+        "h": 16,
+        "cx": 188.91,
+        "cy": 302.72
+      },
+      "chant": {
+        "x": 169.0,
+        "y": 290.0,
+        "w": 35,
+        "h": 36,
+        "cx": 185.89,
+        "cy": 307.67
+      }
+    }
+  },
+  "joints": {
+    "root": [
+      504.04,
+      976.02
+    ],
+    "pelvis": [
+      504.04,
+      671.01
+    ],
+    "head": [
+      500.08,
+      518.5
+    ],
+    "hat": [
+      521.86,
+      253.11
+    ],
+    "ear_L": [
+      408.93,
+      290.26
+    ],
+    "ear_R": [
+      622.12,
+      319.89
+    ],
+    "shoulder_L": [
+      395.11,
+      617.53
+    ],
+    "shoulder_R": [
+      571.38,
+      629.42
+    ],
+    "legsAnchor": [
+      500.08,
+      795.79
+    ],
+    "palmCast": [
+      294.24,
+      560.1
+    ],
+    "starSpiritHome": [
+      229.23,
+      484.83
+    ],
+    "gemBrooch": [
+      474.33,
+      595.75
+    ]
+  },
+  "props": {},
+  "states": {
+    "idle": {
+      "parts": {
+        "hair_back": {
+          "x": 257.46,
+          "y": 192.7,
+          "w": 556.54,
+          "h": 638.74,
+          "file": "layers/hair_back.png"
+        },
+        "hat_brim_back": {
+          "x": 221.81,
+          "y": 157.05,
+          "w": 637.75,
+          "h": 311.94,
+          "file": "layers/hat_brim_back.png"
+        },
+        "ear_L": {
+          "x": 324.8,
+          "y": 186.76,
+          "w": 116.85,
+          "h": 132.7,
+          "file": "layers/ear_L.png",
+          "anchor": [
+            408.93,
+            290.26
+          ]
+        },
+        "ear_R": {
+          "x": 585.24,
+          "y": 205.57,
+          "w": 131.71,
+          "h": 146.56,
+          "file": "layers/ear_R.png",
+          "anchor": [
+            622.12,
+            319.89
+          ]
+        },
+        "skirt_back": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_back.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "legs": {
+          "x": 406.0,
+          "y": 749.24,
+          "w": 180.23,
+          "h": 195.09,
+          "file": "layers/legs.png",
+          "anchor": [
+            500.08,
+            795.79
+          ]
+        },
+        "sleeve_L": {
+          "x": 239.63,
+          "y": 558.12,
+          "w": 190.14,
+          "h": 154.49,
+          "file": "layers/sleeve_L.png",
+          "anchor": [
+            395.11,
+            617.53
+          ]
+        },
+        "skirt_body": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_body.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "cape_collar": {
+          "x": 358.47,
+          "y": 510.58,
+          "w": 285.2,
+          "h": 150.52,
+          "file": "layers/cape_collar.png",
+          "anchor": [
+            500.08,
+            579.9
+          ]
+        },
+        "head_blank": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_blank.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "bangs_over_eyes": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/bangs_over_eyes.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "mouth_smile_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_smile_native.png"
+        },
+        "mouth_chant_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_chant_native.png"
+        },
+        "iris_L_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_L_native.png"
+        },
+        "lash_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_L.png"
+        },
+        "lash_open_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_L.png"
+        },
+        "iris_R_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_R_native.png"
+        },
+        "lash_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_R.png"
+        },
+        "lash_open_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_R.png"
+        },
+        "head_open_sclera": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_sclera.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_eyelid_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_eyelid_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_lower_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_lower_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "hat_front": {
+          "x": 221.81,
+          "y": 57.03,
+          "w": 637.75,
+          "h": 350.56,
+          "file": "layers/hat_front.png"
+        },
+        "star_spirit": {
+          "x": 153.97,
+          "y": 401.45,
+          "w": 150.52,
+          "h": 166.77,
+          "file": "layers/star_spirit.png",
+          "anchor": [
+            229.23,
+            484.83
+          ]
+        },
+        "sleeve_R": {
+          "x": 538.7,
+          "y": 605.65,
+          "w": 158.45,
+          "h": 209.94,
+          "file": "layers/sleeve_R_idle.png",
+          "anchor": [
+            571.38,
+            629.42
+          ]
+        }
+      }
+    },
+    "thinking": {
+      "parts": {
+        "hair_back": {
+          "x": 257.46,
+          "y": 192.7,
+          "w": 556.54,
+          "h": 638.74,
+          "file": "layers/hair_back.png"
+        },
+        "hat_brim_back": {
+          "x": 221.81,
+          "y": 157.05,
+          "w": 637.75,
+          "h": 311.94,
+          "file": "layers/hat_brim_back.png"
+        },
+        "ear_L": {
+          "x": 324.8,
+          "y": 186.76,
+          "w": 116.85,
+          "h": 132.7,
+          "file": "layers/ear_L.png",
+          "anchor": [
+            408.93,
+            290.26
+          ]
+        },
+        "ear_R": {
+          "x": 585.24,
+          "y": 205.57,
+          "w": 131.71,
+          "h": 146.56,
+          "file": "layers/ear_R.png",
+          "anchor": [
+            622.12,
+            319.89
+          ]
+        },
+        "skirt_back": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_back.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "legs": {
+          "x": 406.0,
+          "y": 749.24,
+          "w": 180.23,
+          "h": 195.09,
+          "file": "layers/legs.png",
+          "anchor": [
+            500.08,
+            795.79
+          ]
+        },
+        "sleeve_L": {
+          "x": 239.63,
+          "y": 558.12,
+          "w": 190.14,
+          "h": 154.49,
+          "file": "layers/sleeve_L.png",
+          "anchor": [
+            395.11,
+            617.53
+          ]
+        },
+        "skirt_body": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_body.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "cape_collar": {
+          "x": 358.47,
+          "y": 510.58,
+          "w": 285.2,
+          "h": 150.52,
+          "file": "layers/cape_collar.png",
+          "anchor": [
+            500.08,
+            579.9
+          ]
+        },
+        "head_blank": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_blank.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "bangs_over_eyes": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/bangs_over_eyes.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "mouth_smile_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_smile_native.png"
+        },
+        "mouth_chant_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_chant_native.png"
+        },
+        "iris_L_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_L_native.png"
+        },
+        "lash_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_L.png"
+        },
+        "lash_open_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_L.png"
+        },
+        "iris_R_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_R_native.png"
+        },
+        "lash_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_R.png"
+        },
+        "lash_open_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_R.png"
+        },
+        "head_open_sclera": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_sclera.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_eyelid_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_eyelid_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_lower_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_lower_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "hat_front": {
+          "x": 221.81,
+          "y": 57.03,
+          "w": 637.75,
+          "h": 350.56,
+          "file": "layers/hat_front.png"
+        },
+        "star_spirit": {
+          "x": 153.97,
+          "y": 401.45,
+          "w": 150.52,
+          "h": 166.77,
+          "file": "layers/star_spirit.png",
+          "anchor": [
+            229.23,
+            484.83
+          ]
+        },
+        "sleeve_R": {
+          "x": 542.66,
+          "y": 604.66,
+          "w": 184.19,
+          "h": 153.5,
+          "file": "layers/sleeve_R_cast.png",
+          "anchor": [
+            571.38,
+            629.42
+          ]
+        },
+        "staff_prop": {
+          "x": 596.1,
+          "y": 317.97,
+          "w": 201.56,
+          "h": 554.56,
+          "file": "layers/staff_clean.png",
+          "anchor": [
+            698.69,
+            664.57
+          ],
+          "restRot": 11.5
+        },
+        "hand_grip_R": {
+          "x": 684.27,
+          "y": 635.36,
+          "w": 43.57,
+          "h": 58.43,
+          "file": "layers/hand_grip_R.png",
+          "anchor": [
+            698.69,
+            664.57
+          ]
+        }
+      },
+      "staffGrip": [
+        698.69,
+        664.57
+      ],
+      "staffTip": [
+        758.12,
+        402.47
+      ]
+    },
+    "happy": {
+      "parts": {
+        "hair_back": {
+          "x": 257.46,
+          "y": 192.7,
+          "w": 556.54,
+          "h": 638.74,
+          "file": "layers/hair_back.png"
+        },
+        "hat_brim_back": {
+          "x": 221.81,
+          "y": 157.05,
+          "w": 637.75,
+          "h": 311.94,
+          "file": "layers/hat_brim_back.png"
+        },
+        "ear_L": {
+          "x": 324.8,
+          "y": 186.76,
+          "w": 116.85,
+          "h": 132.7,
+          "file": "layers/ear_L.png",
+          "anchor": [
+            408.93,
+            290.26
+          ]
+        },
+        "ear_R": {
+          "x": 585.24,
+          "y": 205.57,
+          "w": 131.71,
+          "h": 146.56,
+          "file": "layers/ear_R.png",
+          "anchor": [
+            622.12,
+            319.89
+          ]
+        },
+        "skirt_back": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_back.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "legs": {
+          "x": 406.0,
+          "y": 749.24,
+          "w": 180.23,
+          "h": 195.09,
+          "file": "layers/legs.png",
+          "anchor": [
+            500.08,
+            795.79
+          ]
+        },
+        "sleeve_L": {
+          "x": 239.63,
+          "y": 558.12,
+          "w": 190.14,
+          "h": 154.49,
+          "file": "layers/sleeve_L.png",
+          "anchor": [
+            395.11,
+            617.53
+          ]
+        },
+        "skirt_body": {
+          "x": 331.73,
+          "y": 595.75,
+          "w": 317.88,
+          "h": 228.76,
+          "file": "layers/skirt_body.png",
+          "anchor": [
+            494.14,
+            633.38
+          ]
+        },
+        "cape_collar": {
+          "x": 358.47,
+          "y": 510.58,
+          "w": 285.2,
+          "h": 150.52,
+          "file": "layers/cape_collar.png",
+          "anchor": [
+            500.08,
+            579.9
+          ]
+        },
+        "head_blank": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_blank.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "bangs_over_eyes": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/bangs_over_eyes.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "mouth_smile_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_smile_native.png"
+        },
+        "mouth_chant_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/mouth_chant_native.png"
+        },
+        "iris_L_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_L_native.png"
+        },
+        "lash_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_L.png"
+        },
+        "lash_open_ribbon_L": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_L.png"
+        },
+        "iris_R_native": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/iris_R_native.png"
+        },
+        "lash_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_ribbon_R.png"
+        },
+        "lash_open_ribbon_R": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1,
+          "file": "layers/lash_open_ribbon_R.png"
+        },
+        "head_open_sclera": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_sclera.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_eyelid_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_eyelid_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "head_open_lower_mask": {
+          "x": 286.17,
+          "y": 193.69,
+          "w": 424.83,
+          "h": 411.96,
+          "file": "layers/head_open_lower_mask.png",
+          "anchor": [
+            498.59,
+            523.26
+          ]
+        },
+        "hat_front": {
+          "x": 221.81,
+          "y": 57.03,
+          "w": 637.75,
+          "h": 350.56,
+          "file": "layers/hat_front.png"
+        },
+        "star_spirit": {
+          "x": 153.97,
+          "y": 401.45,
+          "w": 150.52,
+          "h": 166.77,
+          "file": "layers/star_spirit.png",
+          "anchor": [
+            229.23,
+            484.83
+          ]
+        },
+        "sleeve_R": {
+          "x": 538.7,
+          "y": 605.65,
+          "w": 147.55,
+          "h": 147.55,
+          "file": "layers/sleeve_R_done.png",
+          "anchor": [
+            571.38,
+            629.42
+          ]
+        },
+        "staff_prop": {
+          "x": 563.14,
+          "y": 412.66,
+          "w": 188.97,
+          "h": 519.9,
+          "file": "layers/staff_clean.png",
+          "anchor": [
+            659.32,
+            737.6
+          ],
+          "restRot": 11.0
+        },
+        "hand_grip_R": {
+          "x": 627.83,
+          "y": 713.59,
+          "w": 55.46,
+          "h": 48.52,
+          "file": "layers/hand_grip_done_R.png",
+          "anchor": [
+            659.32,
+            737.6
+          ]
+        }
+      },
+      "staffGrip": [
+        659.32,
+        737.6
+      ],
+      "staffTip": [
+        712.88,
+        491.4
+      ]
+    }
+  }
+}

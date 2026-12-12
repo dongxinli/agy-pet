@@ -228,7 +228,13 @@ async function handleToolCall(args = {}) {
   if (action === 'show') {
     ensurePetRunning(true);
     await new Promise((r) => setTimeout(r, 450));
-    const res = await requestDaemon('/control', 'POST', { action: 'show' });
+    let res = await requestDaemon('/control', 'POST', { action: 'show' });
+    if (!res.ok && String(res.error || '').includes('ECONNREFUSED')) {
+      try { fs.unlinkSync(RUNTIME_FILE); } catch { /* ignore stale recycled-PID runtime */ }
+      ensurePetRunning(true);
+      await new Promise((r) => setTimeout(r, 800));
+      res = await requestDaemon('/control', 'POST', { action: 'show' });
+    }
     return `Agy 桌宠已显示（${res.ok ? '在线' : '正在启动中'}）。`;
   }
   if (!readRuntime()) {

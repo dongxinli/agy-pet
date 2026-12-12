@@ -84,6 +84,8 @@
       this.spinBridgeMix = 0;
 
       this.renderer = null;
+      this.activeCore = Core;
+      this.isMageRig = false;
       this.loadToken = 0;
       this.logicalPose = 'idle';
       this.rigState = 'idle';
@@ -133,6 +135,10 @@
         bodyYaw: makeSpring(0.14),
         headRot: makeSpring(),
         headY: makeSpring(),
+        hatRot: makeSpring(),
+        hatY: makeSpring(),
+        charmL: makeSpring(),
+        charmR: makeSpring(),
         hairMid: makeSpring(),
         hairTip: makeSpring(),
         hairLift: makeSpring(),
@@ -149,6 +155,10 @@
         skirtFlare: makeSpring(),
         skirtFlip: makeSpring(),
         laceEnergy: makeSpring(),
+        sleeveLRot: makeSpring(),
+        sleeveRRot: makeSpring(),
+        sleeveLBillow: makeSpring(),
+        sleeveRBillow: makeSpring(),
         armLift: makeSpring(),
         armSwing: makeSpring(),
         footSwing: makeSpring(),
@@ -161,7 +171,7 @@
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
       // Match backing resolution to physical screen pixels (or 2x on low-DPI? On 1x Electron, exact pixelSize after progressive mipmap downsample is sharpest!)
       const px = Math.max(192, Math.round(this.displaySize * dpr));
-      const ss = clamp(Math.round(this.displaySize * Math.max(dpr, 2.5)), 560, 768);
+      const ss = clamp(Math.round(this.displaySize * Math.max(dpr, 2.75)), 640, 768);
       const mid = Math.max(px, Math.round(Math.sqrt(ss * px)));
       if (this.canvas.width !== px || this.canvas.height !== px) {
         this.canvas.width = px;
@@ -224,10 +234,23 @@
       await Promise.all(tasks);
       if (token !== this.loadToken) return;
 
-      this.renderer = new Core.AgyRigV6Renderer({ spec }, loadedImages, loadedProps, loadedSpin);
+      const MageCore = window.AgyRigV8Mage;
+      const useMage = Boolean(spec && spec.version === 8 && spec.kind === 'celestial-mage' && MageCore);
+      this.isMageRig = useMage;
+      this.activeCore = useMage ? MageCore : Core;
+      this.renderer = useMage
+        ? new MageCore.AgyRigV8MageRenderer({ spec }, loadedImages, loadedProps)
+        : new Core.AgyRigV6Renderer({ spec }, loadedImages, loadedProps, loadedSpin);
+      if (useMage && !spec.states?.[this.rigState]) {
+        this.rigState = this.logicalPose === 'done' || this.logicalPose === 'celebrate'
+          ? 'happy'
+          : (this.logicalPose === 'thinking' || this.logicalPose === 'working' || this.logicalPose === 'waiting_bg' ? 'thinking' : 'idle');
+      }
       this.bakedSpin = [];
       this.bakedSpinDone = 0;
       this.bakedSpinKey = '';
+      this.spinPhase = 'none';
+      this.pendingSpinExit = null;
       this.scheduleSpinBake(60);
       this.render();
     }
@@ -297,15 +320,21 @@
         this.rigState === 'spin' ||
         this.spinPhase !== 'none' ||
         this.rigState === 'happy' ||
+        (this.isMageRig && (this.rigState === 'thinking' || this.gazeTarget.active || Math.abs(this.sp.yaw.v) > 0.02 || Math.abs(this.sp.pitch.v) > 0.02)) ||
         this.fadeAlpha > 0.01 ||
-        this.petSmooth > 0.01 ||
-        this.petHappiness > 0.01 ||
+        this.petSmooth > 0.001 ||
+        this.petHappiness > 0.001 ||
         this.earHoldL > 0.01 ||
         this.earHoldR > 0.01 ||
         this.manualBlinkT >= 0 ||
         this.errorShake > 0.01 ||
         Math.abs(this.sp.hairTip.v) > 8 ||
+        Math.abs(this.sp.skirtSwing.v) > 6 ||
         Math.abs(this.sp.skirtFlip.v) > 10 ||
+        Math.abs(this.sp.sleeveLRot.v) > 5 ||
+        Math.abs(this.sp.sleeveRRot.v) > 5 ||
+        Math.abs(this.sp.sleeveLBillow.v) > 6 ||
+        Math.abs(this.sp.sleeveRBillow.v) > 6 ||
         Math.abs(this.sp.earL.v) > 6 ||
         Math.abs(this.sp.earR.v) > 6
       );
@@ -644,7 +673,10 @@
 
     setPose(pose) {
       const nextLogical = String(pose || 'idle');
-      const nextRig = mapLogicalToRigState(nextLogical);
+      const rawRig = mapLogicalToRigState(nextLogical);
+      const nextRig = this.isMageRig
+        ? (rawRig === 'happy' || rawRig === 'thinking' ? rawRig : 'idle')
+        : rawRig;
       const hasClosedSpin = Boolean(this.renderer?.spec?.spinLoopClosed);
 
       // Graceful front-aligned spin exit for non-urgent transitions (e.g. returning to idle / thinking)
@@ -826,6 +858,10 @@
       sp.skirtFlare.v += clamp(Math.abs(ly) * 0.0012 + Math.abs(lx) * 0.00045, 0, 1.45);
       sp.skirtFlip.v += clamp(ly * 0.36 + Math.abs(lx) * 0.08, -260, 460);
       sp.laceEnergy.v += clamp((Math.abs(lx) + Math.abs(ly)) * 0.065, 0, 92);
+      sp.sleeveLRot.v += clamp(-lx * 0.075 + ly * 0.085, -130, 145);
+      sp.sleeveRRot.v += clamp(-lx * 0.075 - ly * 0.085, -145, 130);
+      sp.sleeveLBillow.v += clamp(-lx * 0.13 + ly * 0.06, -200, 200);
+      sp.sleeveRBillow.v += clamp(-lx * 0.13 - ly * 0.06, -200, 200);
       sp.armSwing.v += clamp(-lx * 0.095, -160, 160);
       sp.armLift.v += clamp(ly * 0.085, -140, 180);
       sp.footSwing.v += clamp(-lx * 0.12, -190, 190);
@@ -862,6 +898,12 @@
      */
     hitTestEar(u, v) {
       if (this.rigState === 'spin') return null;
+      if (this.isMageRig) {
+        // Under-brim soft sideways-tilted cat ears flanking the upper temples
+        if (u >= 0.14 && u <= 0.33 && v >= 0.31 && v <= 0.48) return 'L';
+        if (u >= 0.67 && u <= 0.86 && v >= 0.31 && v <= 0.48) return 'R';
+        return null;
+      }
       const isDroopL = this.rigState === 'thinking' || this.rigState === 'sleep';
       const isWideR = this.rigState === 'sleep';
       const lU0 = isDroopL ? 0.18 : 0.24;
@@ -943,10 +985,17 @@
       const fx = clamp(du * 640, -140, 140);
       const fy = clamp(dv * 520, -120, 120);
 
-      // Gentle crown petting zone between the two cat ears -> silky continuous crescent-eye squint
-      if (u >= 0.41 && u <= 0.59 && v >= 0.14 && v <= 0.36) {
+      // Gentle crown petting zone -> silky continuous crescent-eye squint (+ soft hat squash on mage rig)
+      const inPetZone = this.isMageRig
+        ? (u >= 0.34 && u <= 0.66 && v >= 0.10 && v <= 0.37)
+        : (u >= 0.41 && u <= 0.59 && v >= 0.14 && v <= 0.36);
+      if (inPetZone) {
         sp.ahogeBase.v += fx * 0.95;
         sp.ahogeTip.v += fx * 1.45;
+        sp.hatRot.v += fx * 0.18;
+        sp.hatY.v += Math.abs(fx) * 0.09 + Math.max(0, fy) * 0.22;
+        sp.charmL.v -= fx * 0.52;
+        sp.charmR.v -= fx * 0.48;
         sp.bangsRot.v += fx * 0.20;
         const stroke = Math.abs(du) + Math.abs(dv) * 0.45;
         this.petHappiness = clamp(this.petHappiness + stroke * 3.1, 0, 1);
@@ -997,7 +1046,20 @@
         }
       }
 
-      // Double creamy-white Lolita lace skirt sweep -> lively local ruffle flip!
+      // Wide mage bell sleeves brush interaction (left & right sleeves respond independently to cursor sweeps!)
+      if (this.isMageRig) {
+        if (v >= 0.56 && v <= 0.78 && u >= 0.14 && u <= 0.36) {
+          sp.sleeveLRot.v += clamp(fx * 0.42 - fy * 0.55, -110, 110);
+          sp.sleeveLBillow.v += clamp(fx * 0.95, -165, 165);
+          sp.laceEnergy.v += clamp(Math.abs(fx) * 0.18, 0, 22);
+        } else if (v >= 0.58 && v <= 0.85 && u >= 0.58 && u <= 0.86) {
+          sp.sleeveRRot.v += clamp(fx * 0.42 + fy * 0.55, -110, 110);
+          sp.sleeveRBillow.v += clamp(fx * 0.95, -165, 165);
+          sp.laceEnergy.v += clamp(Math.abs(fx) * 0.18, 0, 22);
+        }
+      }
+
+      // Double creamy-white Lolita / crescent mage bell skirt sweep -> lively local ruffle flip!
       if (v >= 0.64 && v <= 0.96 && u >= 0.24 && u <= 0.76) {
         sp.skirtSwing.v += fx * 1.1;
         sp.skirtFlip.v += clamp(Math.abs(fx) * 1.45 - fy * 0.9, -90, 210);
@@ -1011,8 +1073,11 @@
       this.time += dt;
       this.laceClock += dt * (4.4 + clamp(this.sp.laceEnergy.x * 0.32, 0, 7.2));
 
-      const act = Core.ACTIONS[this.rigState] || Core.ACTIONS.idle;
-      const rate = this.logicalPose === 'working' ? 1.24 : this.logicalPose === 'drag' ? 0.85 : 1.0;
+      const core = this.activeCore || Core;
+      const act = core.ACTIONS[this.rigState] || core.ACTIONS.idle;
+      const rate = this.logicalPose === 'working'
+        ? (this.isMageRig && this.rigState === 'thinking' ? 1.12 : 1.24)
+        : (this.logicalPose === 'drag' ? 0.85 : 1.0);
       this.phase = (this.phase + (dt * rate) / act.duration) % 1;
       if (this.rigState === 'spin') this.advanceSpinState(dt);
 
@@ -1026,11 +1091,14 @@
       if (this.petHoldT > 0) {
         this.petHoldT = Math.max(0, this.petHoldT - dt);
       } else {
-        this.petHappiness = Math.max(0, this.petHappiness - dt * 0.62);
+        this.petHappiness = Math.max(0, this.petHappiness - dt * 1.25);
       }
-      const petTau = this.petHappiness >= this.petSmooth ? 0.21 : 0.38;
+      const petTau = this.petHappiness >= this.petSmooth ? 0.14 : 0.16;
       this.petSmooth = lerp(this.petSmooth, this.petHappiness, 1 - Math.exp(-dt / petTau));
-      if (this.petSmooth < 0.002 && this.petHappiness <= 0) this.petSmooth = 0;
+      if (this.petHappiness <= 0 && this.petSmooth > 0) {
+        this.petSmooth = Math.max(0, this.petSmooth - dt * 0.18);
+      }
+      if (this.petSmooth < 0.0008 && this.petHappiness <= 0) this.petSmooth = 0;
       const petCurve = this.petSmooth * this.petSmooth * (3 - 2 * this.petSmooth);
       this.errorShake = Math.max(0, this.errorShake - dt * 1.35);
 
@@ -1075,7 +1143,7 @@
       const tFootSwing = isDangling ? clamp(-vx * 0.024 - ax * 0.0032 + Math.sin(this.time * 7.8) * 5.2, -24, 24) : 0;
 
       const sp = this.sp;
-      const basePreview = Core.evaluateState(this.rigState, this.phase);
+      const basePreview = core.evaluateState(this.rigState, this.phase);
       const hasChoreoYaw = Number.isFinite(basePreview.poseYaw);
       const hasChoreoPitch = Number.isFinite(basePreview.posePitch);
       // Respect expressive choreographed 2.5D head turns during showcase poses; softly track cursor at rest
@@ -1083,23 +1151,33 @@
         ? basePreview.poseYaw
         : (this.rigState === 'thinking' ? 0.34 : (this.rigState === 'happy' ? Math.sin(this.phase * Math.PI * 2) * 0.42 : 0.24 + Math.sin(this.time * 0.85) * 0.14));
       const isSpinning = this.rigState === 'spin';
-      const gazeYawW = isSpinning ? 0.0 : (hasChoreoYaw ? 0.16 : 0.78);
+      const gazeYawW = isSpinning
+        ? 0.0
+        : (this.isMageRig
+            ? (this.rigState === 'thinking' ? 0.14 : 0.72)
+            : (hasChoreoYaw ? 0.16 : 0.78));
       const targetYaw = clamp(
         (this.gazeTarget.active ? this.gazeCur.x * gazeYawW + idleBiasYaw * (1 - gazeYawW) : idleBiasYaw) + clamp(vx * 0.00042, -0.35, 0.35),
-        -0.96,
-        0.96
+        -0.90,
+        0.90
       );
       const idleBiasPitch = hasChoreoPitch
         ? basePreview.posePitch
         : (this.rigState === 'thinking' ? -0.18 : 0.04);
-      const gazePitchW = isSpinning ? 0.0 : (hasChoreoPitch ? 0.14 : 0.64);
+      const gazePitchW = isSpinning
+        ? 0.0
+        : (this.isMageRig
+            ? (this.rigState === 'thinking' ? 0.10 : 0.44)
+            : (hasChoreoPitch ? 0.14 : 0.64));
       const targetPitch = clamp(
         (this.gazeTarget.active ? this.gazeCur.y * gazePitchW + idleBiasPitch * (1 - gazePitchW) : idleBiasPitch) + clamp(vy * 0.00028, -0.25, 0.30) + (isSpinning ? 0 : petCurve * 0.22),
-        -0.72,
-        0.72
+        -0.68,
+        0.68
       );
-      P.stepSpring1D(sp.yaw, targetYaw, isSpinning ? 17.5 : (hasChoreoYaw ? 10.5 : 8.2), isSpinning ? 0.88 : 0.74, dt, -1, 1);
-      P.stepSpring1D(sp.pitch, targetPitch, isSpinning ? 15.0 : (hasChoreoPitch ? 11.2 : 8.6), isSpinning ? 0.86 : 0.76, dt, -0.85, 0.85);
+      const yawOmega = isSpinning ? 17.5 : (this.isMageRig ? 5.8 : (hasChoreoYaw ? 10.5 : 8.2));
+      const yawZeta = isSpinning ? 0.88 : (this.isMageRig ? 0.86 : 0.74);
+      P.stepSpring1D(sp.yaw, targetYaw, yawOmega, yawZeta, dt, -1, 1);
+      P.stepSpring1D(sp.pitch, targetPitch, isSpinning ? 15.0 : (this.isMageRig ? 6.4 : (hasChoreoPitch ? 11.2 : 8.6)), isSpinning ? 0.86 : (this.isMageRig ? 0.86 : 0.76), dt, -0.85, 0.85);
       P.stepSpring1D(sp.bodyYaw, sp.yaw.x * 0.56, 6.8, 0.80, dt, -0.68, 0.68);
       P.stepSpring1D(sp.headRot, tHeadRot, 12.5, 0.62, dt, -14, 14);
       P.stepSpring1D(sp.headY, tHeadY, 15.0, 0.68, dt, -10, 10);
@@ -1112,19 +1190,41 @@
       P.stepSpring1D(sp.sideR, clamp(tSideR, -13, 12), 11.4, 0.52, dt, -13.5, 13.5);
       P.stepSpring1D(sp.bangsRot, tBangsRot, 13.5, 0.58, dt, -6.5, 6.5);
       P.stepSpring1D(sp.bangsLift, tBangsLift, 14.0, 0.58, dt, -3.5, 11.5);
-      // Playful springier 2-stage teardrop ahoge
+      // Playful springier 2-stage teardrop ahoge & mage wizard-hat / hanging star charm pendulums
       P.stepSpring1D(sp.ahogeBase, clamp(-vx * 0.014 - sp.headRot.x * 0.85, -18, 18), 11.2, 0.36, dt, -24, 24);
       P.stepSpring1D(sp.ahogeTip, sp.ahogeBase.x * 1.35, 8.6, 0.32, dt, -34, 34);
+      P.stepSpring1D(sp.hatRot, clamp(-vx * 0.008 - ax * 0.0014 - sp.headRot.x * 0.25, -10, 10), 10.2, 0.46, dt, -14, 14);
+      P.stepSpring1D(sp.hatY, clamp(-riseSpeed * 0.018 + fallSpeed * 0.012 + ay * 0.0012 + petCurve * 4.5, -14, 10), 11.8, 0.48, dt, -18, 14);
+      const tCharm = clamp(-vx * 0.022 - ax * 0.0042 - sp.hatRot.v * 0.18, -24, 24);
+      P.stepSpring1D(sp.charmL, tCharm, 12.4, 0.26, dt, -26, 26);
+      P.stepSpring1D(sp.charmR, tCharm * 0.94, 11.8, 0.27, dt, -26, 26);
       // Snappy plush cat ears (lower damping lets poked/brushed ears quiver naturally; thinking left ear holds a lively perk)
       const holdTargetL = this.rigState === 'thinking' ? this.earHoldL * 14.5 : -this.earHoldL * 9.5;
       const holdTargetR = this.earHoldR * 10.5;
       P.stepSpring1D(sp.earL, -tEarDroop + holdTargetL - ax * 0.0005, 14.8, 0.29, dt, -17.5, 20.5);
       P.stepSpring1D(sp.earR, tEarDroop + holdTargetR - ax * 0.0005, 14.8, 0.29, dt, -16.5, 18.5);
-      // Crisp billowing Lolita bell-skirt & white lace ruffles
+      // Crisp billowing bell-skirt, lace ruffles & flowing mage wide sleeves
       P.stepSpring1D(sp.skirtSwing, tSkirtSwing, 11.8, 0.50, dt, -36, 36);
       P.stepSpring1D(sp.skirtFlare, tSkirtFlare, 12.6, 0.50, dt, -0.064, 0.175);
       P.stepSpring1D(sp.skirtFlip, tSkirtFlip, 13.2, 0.46, dt, -26, 48);
       P.stepSpring1D(sp.laceEnergy, tLaceEnergy, 8.5, 0.72, dt, 0, 19);
+      // Coupled wide-sleeve arm rotation & soft cuff fabric billowing physics
+      const tSleeveLRot = clamp(
+        (isDangling ? 10.5 : 0) + fallSpeed * 0.015 - riseSpeed * 0.008 - vx * 0.0095 - ax * 0.0014,
+        -13,
+        17
+      );
+      const tSleeveRRot = clamp(
+        (isDangling ? -10.5 : 0) - fallSpeed * 0.015 + riseSpeed * 0.008 - vx * 0.0095 - ax * 0.0014,
+        -17,
+        13
+      );
+      const tSleeveLBillow = clamp(-vx * 0.022 - ax * 0.0030 - fallSpeed * 0.016, -26, 26);
+      const tSleeveRBillow = clamp(-vx * 0.022 - ax * 0.0030 + fallSpeed * 0.016, -26, 26);
+      P.stepSpring1D(sp.sleeveLRot, tSleeveLRot, 11.4, 0.46, dt, -16, 20);
+      P.stepSpring1D(sp.sleeveRRot, tSleeveRRot, 11.4, 0.46, dt, -20, 16);
+      P.stepSpring1D(sp.sleeveLBillow, tSleeveLBillow, 10.6, 0.42, dt, -30, 30);
+      P.stepSpring1D(sp.sleeveRBillow, tSleeveRBillow, 10.6, 0.42, dt, -30, 30);
       // Dangling limbs during lift/throw (clamped tightly so shoulder caps stay hidden behind collar ruffles)
       P.stepSpring1D(sp.armLift, clamp(tArmLift, -6, 24), 12.2, 0.50, dt, -8, 25);
       P.stepSpring1D(sp.armSwing, clamp(tArmSwing, -16, 16), 11.0, 0.48, dt, -18, 18);
@@ -1133,21 +1233,29 @@
     }
 
     composePose() {
-      const base = Core.evaluateState(this.rigState, this.phase);
+      const core = this.activeCore || Core;
+      const base = core.evaluateState(this.rigState, this.phase);
       const sp = this.sp;
       const errJit = this.errorShake > 0.01 ? Math.sin(this.time * 48) * 3.2 * this.errorShake : 0;
 
       const p = { ...base };
+      p.talking = performance.now() < this.talkingUntil;
       p.yaw = sp.yaw.x;
       p.pitch = sp.pitch.x;
       p.bodyYaw = sp.bodyYaw.x;
       p.headRot = clamp(base.headRot + sp.headRot.x + errJit, -18, 18);
       p.headY = clamp(base.headY + sp.headY.x, -12, 14);
+      if (this.isMageRig) {
+        p.hatRot = clamp((base.hatRot || 0) + sp.hatRot.x, -16, 16);
+        p.hatY = clamp((base.hatY || 0) + sp.hatY.x, -18, 14);
+        p.charmLRot = clamp((base.charmLRot || 0) + sp.charmL.x, -28, 28);
+        p.charmRRot = clamp((base.charmRRot || 0) + sp.charmR.x, -28, 28);
+      }
       p.hairSwingMid = clamp(base.hairSwingMid + sp.hairMid.x, -42, 42);
       p.hairSwingTip = clamp(base.hairSwingTip + sp.hairTip.x, -64, 64);
       p.hairLift = clamp(base.hairLift + sp.hairLift.x, -26, 44);
       p.hairFlare = clamp(base.hairFlare + sp.hairFlare.x, -0.032, 0.088);
-      const thinkSideClear = this.rigState === 'thinking' ? 5.2 : 0;
+      const thinkSideClear = (!this.isMageRig && this.rigState === 'thinking') ? 5.2 : 0;
       p.sideLRot = clamp(base.sideLRot + sp.sideL.x + thinkSideClear, -14, 16);
       p.sideRRot = clamp(base.sideRRot + sp.sideR.x, -14, 14);
       p.bangsRot = clamp(base.bangsRot + sp.bangsRot.x, -7.5, 7.5);
@@ -1159,11 +1267,22 @@
       p.skirtSwing = clamp(base.skirtSwing + sp.skirtSwing.x, -40, 40);
       p.skirtFlare = clamp(base.skirtFlare + sp.skirtFlare.x, -0.068, 0.185);
       p.skirtFlip = clamp(base.skirtFlip + sp.skirtFlip.x, -26, 48);
+      if (this.isMageRig) {
+        const holdStaff = this.rigState === 'thinking' || this.rigState === 'happy';
+        p.sleeveLRot = clamp((base.sleeveLRot || 0) + sp.sleeveLRot.x, -16, 20);
+        p.sleeveRRot = holdStaff
+          ? clamp((base.sleeveRRot || 0) + sp.sleeveRRot.x * 0.30, -6.5, 6.5)
+          : clamp((base.sleeveRRot || 0) + sp.sleeveRRot.x, -20, 16);
+        p.sleeveLBillow = clamp((base.sleeveLBillow || 0) + sp.sleeveLBillow.x, -30, 30);
+        p.sleeveRBillow = clamp((base.sleeveRBillow || 0) + sp.sleeveRBillow.x, -30, 30);
+        p.footSwing = clamp(sp.footSwing.x, -18, 18);
+      }
 
       const dynLace = sp.laceEnergy.x;
       if (dynLace > 0.35 || Math.abs(sp.skirtFlip.x) > 2.2) {
         p.laceWaveAmp = clamp(base.laceWaveAmp + dynLace, 0, 22.0);
-        if (this.rigState !== 'happy') p.laceWavePhase = this.laceClock;
+        // Never hard-switch `laceWavePhase` on celestial-mage when crossing the threshold (prevents sudden skirt stutter jumps!)
+        if (!this.isMageRig && this.rigState !== 'happy') p.laceWavePhase = this.laceClock;
       }
       p.showPetticoatHint = Math.max(base.showPetticoatHint || 0, clamp((p.skirtFlip - 11.0) / 28.0, 0, 0.96));
 
@@ -1184,9 +1303,11 @@
         }
       }
 
-      // Live gaze tracking subtly overrides base saccade while pointer is active near the pet
-      if (this.gazeTarget.active && (this.rigState === 'idle' || this.rigState === 'thinking')) {
-        const w = this.logicalPose === 'working' ? 0.38 : 0.78;
+      // Coordinated gaze + subtle 2.5D head-turn tracking on celestial-mage; calm focused glance during thinking incantation
+      if (this.gazeTarget.active && (this.rigState === 'idle' || this.rigState === 'thinking' || (this.isMageRig && this.rigState === 'happy'))) {
+        const w = this.isMageRig
+          ? (this.rigState === 'thinking' ? 0.24 : 0.56)
+          : (this.logicalPose === 'working' ? 0.38 : 0.78);
         p.gazeX = clamp(lerp(base.gazeX, this.gazeCur.x, w), -1, 1);
         p.gazeY = clamp(lerp(base.gazeY, this.gazeCur.y, w), -1, 1);
         p.headRot = clamp(p.headRot + this.gazeCur.x * 2.4 * w, -18, 18);
@@ -1258,7 +1379,9 @@
         this.downsampleTo(out, px, px);
       } else {
         this.downsampleTo(this.sharpCtx, px, px);
-        const sharpAmt = px <= 320 ? 0.46 : (px <= 480 ? 0.30 : 0.18);
+        const sharpAmt = this.isMageRig
+          ? (px <= 320 ? 0.34 : (px <= 480 ? 0.22 : 0.12))
+          : (px <= 320 ? 0.46 : (px <= 480 ? 0.30 : 0.18));
         this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
         out.clearRect(0, 0, px, px);
         out.drawImage(this.sharpBuf, 0, 0);

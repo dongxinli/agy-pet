@@ -57,6 +57,20 @@ function getReasonLabel(reason) {
   }
 }
 
+function parseSlashCommand(input) {
+  const text = String(input || '').trim();
+  const match = text.match(/^\/([a-z][a-z0-9:_-]*)(?:\s|$)/i);
+  if (!match) {
+    return { isSlash: false, isCompact: false, command: '' };
+  }
+  const command = `/${match[1].toLowerCase()}`;
+  return {
+    isSlash: true,
+    isCompact: command === '/compact',
+    command
+  };
+}
+
 class StateStore {
   constructor(options = {}) {
     this.stateFile = options.stateFile || STATE_FILE;
@@ -81,15 +95,33 @@ class StateStore {
   }
 
   loadFromDisk() {
+    let migrated = false;
     const saved = readJsonSafe(this.stateFile, null);
     if (saved && Array.isArray(saved.sessions)) {
       for (const item of saved.sessions) {
         if (item && item.conversationId) {
+          const slash = parseSlashCommand(item.lastUserInput);
+          if (
+            item.status === 'error' &&
+            item.terminationReason === 'TERMINAL_CUSTOM_HOOK' &&
+            (!item.lastError || item.lastError === getReasonLabel('TERMINAL_CUSTOM_HOOK')) &&
+            slash.isSlash
+          ) {
+            item.status = 'done';
+            item.phase = 'completed';
+            item.lastError = '';
+            item.unread = false;
+            item.lastToolSummary = slash.isCompact
+              ? '上下文已压缩'
+              : `${slash.command} 指令已完成`;
+            migrated = true;
+          }
           this.sessions.set(item.conversationId, item);
         }
       }
     }
     this.consumeEventsFile({ notify: false });
+    if (migrated) this.saveToDisk();
   }
 
   saveToDisk() {
@@ -245,13 +277,18 @@ class StateStore {
     } else if (hookEvent === 'PreInvocation') {
       const invocationNum = Number(rawEvent.invocationNum);
       const isNewTurn = !existing || session.status !== 'running' || invocationNum === 0;
+      const preSlash = parseSlashCommand(rawEvent.lastUserInput || session.lastUserInput);
       if (isNewTurn) {
         session.startedAt = now;
         session.finishedAt = null;
         session.lastError = '';
         session.terminationReason = '';
+        session.lastToolSummary = '';
         session.toolCount = 0;
         session.unread = false;
+      }
+      if (preSlash.isCompact) {
+        session.lastToolSummary = '正在压缩上下文';
       }
       session.status = 'running';
       session.phase = 'thinking';
@@ -262,9 +299,11 @@ class StateStore {
 
       effect.bubble = {
         tone: 'running',
-        text: isNewTurn
-          ? `${projLabel}：开始分析任务`
-          : `${projLabel}：继续规划下一步`,
+        text: preSlash.isCompact
+          ? `${projLabel}：正在压缩上下文`
+          : isNewTurn
+            ? `${projLabel}：开始分析任务`
+            : `${projLabel}：继续规划下一步`,
         ttlMs: 12000
       };
     } else if (hookEvent === 'PostToolUse') {
@@ -312,13 +351,20 @@ class StateStore {
       session.finishedAt = now;
       session.lastDurationMs = durationMs;
 
+      const userInput = String(rawEvent.lastUserInput || session.lastUserInput || '').trim();
+      const slashCmd = parseSlashCommand(userInput);
+      const isBenignSlashHookStop =
+        reason === 'TERMINAL_CUSTOM_HOOK' &&
+        !errText &&
+        slashCmd.isSlash;
+
       const isError =
         Boolean(errText) ||
         reason === 'ERROR' ||
         reason === 'MAX_INVOCATIONS' ||
         reason === 'MAX_FORCED_INVOCATIONS' ||
         reason === 'MAX_TOKEN_BUDGET_EXCEEDED' ||
-        reason === 'TERMINAL_CUSTOM_HOOK';
+        (reason === 'TERMINAL_CUSTOM_HOOK' && !isBenignSlashHookStop);
       const isCanceled = reason === 'USER_CANCELED';
 
       if (isError) {
@@ -361,6 +407,27 @@ class StateStore {
           ttlMs: 7500
         };
         if (notify) effect.sound = 'waiting';
+      } else if (isBenignSlashHookStop) {
+        session.status = 'done';
+        session.phase = 'completed';
+        session.lastError = '';
+        session.unread = false;
+        session.lastToolSummary = slashCmd.isCompact
+          ? '上下文已压缩'
+          : `${slashCmd.command} 指令已完成`;
+        this.flash = {
+          mode: 'done',
+          until: now + (slashCmd.isCompact ? 4500 : 3500),
+          conversationId
+        };
+        const timeSuffix = durationText ? `（耗时 ${durationText}）` : '';
+        effect.bubble = {
+          tone: 'done',
+          text: slashCmd.isCompact
+            ? `${projLabel}：上下文已压缩${timeSuffix}`
+            : `${projLabel}：${slashCmd.command} 指令已完成${timeSuffix}`,
+          ttlMs: 5200
+        };
       } else {
         session.status = 'done';
         session.phase = 'completed';
@@ -550,5 +617,6 @@ class StateStore {
 module.exports = {
   StateStore,
   formatDuration,
-  getReasonLabel
+  getReasonLabel,
+  parseSlashCommand
 };

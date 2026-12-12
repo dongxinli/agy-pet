@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 const AgyPhysics = require('../app/shared/dsh-physics');
 const { StateStore } = require('../app/core/state-store');
-const { getBuiltinPack } = require('../app/core/pack-loader');
+const { getBuiltinPack, getLegacyV7Pack } = require('../app/core/pack-loader');
 
 test('dsh-physics hovers in place on gentle release and launches on fast flick or slingshot', () => {
   const gentleTrail = [
@@ -104,8 +104,39 @@ test('dsh-physics v3 spring integrator is frame-rate-independent and applies dir
   assert.ok(xform.includes('translateX(') && xform.includes('scale(0.820, 1.100)'));
 });
 
-test('builtin v7 complete-layer live-rig pack loads all 4 native states, unique parts, and props with valid URLs', () => {
+test('builtin v8 celestial-mage live-rig pack loads all 3 actions, complete layers, and magic staff prop', () => {
   const pack = getBuiltinPack();
+  assert.equal(pack.id, 'builtin-celestial-mage');
+  assert.equal(pack.kind, 'live-rig');
+  assert.equal(pack.rig?.version, 8);
+  assert.equal(pack.rig?.kind, 'celestial-mage');
+  assert.equal(pack.rig?.canvasSize, 1024);
+  assert.deepEqual(pack.actionMenu.map((a) => a.id), ['idle', 'thinking', 'done']);
+  const common = [
+    'hair_back', 'hat_brim_back', 'ear_L', 'ear_R',
+    'skirt_back', 'legs', 'sleeve_L', 'skirt_body', 'sleeve_R', 'cape_collar',
+    'head_blank', 'bangs_over_eyes', 'head_open_sclera', 'head_open_eyelid_mask', 'head_open_lower_mask',
+    'iris_L_native', 'iris_R_native', 'lash_ribbon_L', 'lash_ribbon_R',
+    'lash_open_ribbon_L', 'lash_open_ribbon_R',
+    'mouth_smile_native', 'mouth_chant_native', 'hat_front', 'star_spirit'
+  ];
+  const required = {
+    idle: [...common],
+    thinking: [...common, 'staff_prop', 'hand_grip_R'],
+    happy: [...common, 'staff_prop', 'hand_grip_R']
+  };
+  for (const [sid, parts] of Object.entries(required)) {
+    for (const part of parts) {
+      const url = pack.rig.imageUrls?.[sid]?.[part];
+      assert.ok(url && url.startsWith('file://'), `missing file URL for v8 ${sid}.${part}`);
+    }
+  }
+  assert.ok(Array.isArray(pack.rig.spec.states.thinking.staffTip));
+  assert.ok(Array.isArray(pack.rig.spec.states.happy.staffTip));
+});
+
+test('legacy builtin v7 complete-layer live-rig pack loads all 4 native states, unique parts, and 64 spin frames', () => {
+  const pack = getLegacyV7Pack();
   assert.equal(pack.kind, 'live-rig');
   assert.equal(pack.rig?.version, 7);
   assert.equal(pack.rig?.canvasSize, 1024);
@@ -165,6 +196,125 @@ test('StateStore and plugin sidecars work cleanly', () => {
     });
     assert.equal(res.status, 0);
     assert.deepEqual(JSON.parse(res.stdout.trim()), { decision: '' });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('StateStore treats /compact and slash-command TERMINAL_CUSTOM_HOOK without error as normal completion', () => {
+  const store = new StateStore({ persist: false });
+  const t0 = Date.now();
+
+  const pre = store.applyEvent({
+    eventId: 'cmp-1',
+    receivedAt: t0,
+    hookEventName: 'PreInvocation',
+    conversationId: 'c-compact',
+    invocationNum: 0,
+    lastUserInput: '/compact '
+  });
+  assert.equal(pre.session.status, 'running');
+  assert.equal(pre.session.lastToolSummary, '正在压缩上下文');
+  assert.match(pre.bubble.text, /正在压缩上下文/);
+
+  const stop = store.applyEvent({
+    eventId: 'cmp-2',
+    receivedAt: t0 + 45000,
+    hookEventName: 'Stop',
+    conversationId: 'c-compact',
+    lastUserInput: '/compact ',
+    terminationReason: 'TERMINAL_CUSTOM_HOOK',
+    error: '',
+    fullyIdle: true
+  });
+  assert.equal(stop.session.status, 'done');
+  assert.equal(stop.session.lastError, '');
+  assert.equal(stop.session.unread, false);
+  assert.equal(stop.session.lastToolSummary, '上下文已压缩');
+  assert.equal(stop.sound, null);
+  assert.equal(stop.notification, null);
+  assert.equal(stop.bubble.tone, 'done');
+  assert.match(stop.bubble.text, /上下文已压缩/);
+  assert.equal(store.getSnapshot(t0 + 45100).counts.unreadError, 0);
+
+  // Explicit error on /compact must still surface as error
+  const compactErr = store.applyEvent({
+    eventId: 'cmp-err',
+    receivedAt: t0 + 50000,
+    hookEventName: 'Stop',
+    conversationId: 'c-compact-err',
+    lastUserInput: '/compact',
+    terminationReason: 'TERMINAL_CUSTOM_HOOK',
+    error: 'context compaction failed',
+    fullyIdle: true
+  });
+  assert.equal(compactErr.session.status, 'error');
+  assert.equal(compactErr.session.unread, true);
+  assert.equal(compactErr.session.lastError, 'context compaction failed');
+
+  // Other slash commands stopped by hook without error should not trigger false error
+  const slashStop = store.applyEvent({
+    eventId: 'slash-1',
+    receivedAt: t0 + 51000,
+    hookEventName: 'Stop',
+    conversationId: 'c-slash',
+    lastUserInput: '/clear',
+    terminationReason: 'TERMINAL_CUSTOM_HOOK',
+    error: '',
+    fullyIdle: true
+  });
+  assert.equal(slashStop.session.status, 'done');
+  assert.equal(slashStop.session.unread, false);
+  assert.match(slashStop.bubble.text, /\/clear 指令已完成/);
+
+  // Non-slash prompts (including Unix paths) terminated by a custom hook remain errors
+  const realHookBlock = store.applyEvent({
+    eventId: 'blk-1',
+    receivedAt: t0 + 52000,
+    hookEventName: 'Stop',
+    conversationId: 'c-block',
+    lastUserInput: '/usr/local/bin/node test.js',
+    terminationReason: 'TERMINAL_CUSTOM_HOOK',
+    error: '',
+    fullyIdle: true
+  });
+  assert.equal(realHookBlock.session.status, 'error');
+  assert.equal(realHookBlock.session.unread, true);
+  assert.equal(realHookBlock.session.lastError, '被自定义 Hook 终止');
+
+  // Persisted legacy misclassified /compact error in state.json is auto-migrated on load
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-pet-compact-migrate-'));
+  try {
+    const stateFile = path.join(tmpDir, 'state.json');
+    const eventsFile = path.join(tmpDir, 'events.ndjson');
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({
+        version: 2,
+        savedAt: t0,
+        sessions: [
+          {
+            conversationId: 'legacy-compact',
+            projectName: '当前会话',
+            lastUserInput: '/compact ',
+            status: 'error',
+            phase: 'failed',
+            lastError: '被自定义 Hook 终止',
+            terminationReason: 'TERMINAL_CUSTOM_HOOK',
+            unread: true,
+            updatedAt: t0
+          }
+        ]
+      }),
+      'utf8'
+    );
+    const loaded = new StateStore({ stateFile, eventsFile, persist: true });
+    const snap = loaded.getSnapshot(t0 + 100);
+    assert.equal(snap.counts.unreadError, 0);
+    assert.equal(snap.sessions[0].status, 'done');
+    assert.equal(snap.sessions[0].lastError, '');
+    assert.equal(snap.sessions[0].unread, false);
+    assert.equal(snap.sessions[0].lastToolSummary, '上下文已压缩');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

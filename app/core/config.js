@@ -18,7 +18,7 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
 const DEFAULT_PORT = 47340;
-const BASE_PET_SIZE = 236;
+const BASE_PET_SIZE = 272;
 const BASE_MARGIN_X = 80;
 const BASE_MARGIN_TOP = 132;
 const BASE_MARGIN_BOTTOM = 92;
@@ -33,11 +33,17 @@ const DEFAULT_SETTINGS = {
   notificationsEnabled: true,
   soundEnabled: true,
   dnd: false,
-  activePackId: 'builtin-astral-neko',
+  activePackId: 'builtin-celestial-mage',
   staleMinutes: 25,
   sleepAfterSeconds: 95,
   lastPosition: null
 };
+
+const MAGE_ACTIONS = [
+  { id: 'idle', label: '待机', durationMs: 4200 },
+  { id: 'thinking', label: '施法思考', durationMs: 5200 },
+  { id: 'done', label: '星火完成', durationMs: 5000 }
+];
 
 const BUILTIN_ACTIONS = [
   { id: 'idle', label: '乖巧待机', durationMs: 4200 },
@@ -186,6 +192,7 @@ module.exports = {
   SETTINGS_FILE,
   DEFAULT_PORT,
   DEFAULT_SETTINGS,
+  MAGE_ACTIONS,
   BUILTIN_ACTIONS,
   ensureDataDirs,
   readJsonSafe,

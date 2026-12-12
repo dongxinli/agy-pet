@@ -3,9 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { BUILTIN_ACTIONS, PLUGIN_ROOT } = require('./config');
+const { BUILTIN_ACTIONS, MAGE_ACTIONS, PLUGIN_ROOT } = require('./config');
 
-const RIG_DIR = path.join(PLUGIN_ROOT, 'assets', 'rig_v7');
+const MAGE_RIG_DIR = path.join(PLUGIN_ROOT, 'assets', 'rig_v8_mage');
+const LEGACY_RIG_DIR = path.join(PLUGIN_ROOT, 'assets', 'rig_v7');
 const SUPPORTED_EXTS = new Set(['.webm', '.mp4', '.mov', '.png', '.webp', '.gif']);
 
 function normalizeClip(packDir, entry) {
@@ -28,14 +29,14 @@ function normalizeClip(packDir, entry) {
   };
 }
 
-function toRigUrl(relFile) {
+function toRigUrl(rigDir, relFile) {
   if (!relFile) return null;
-  const full = path.join(RIG_DIR, relFile);
+  const full = path.join(rigDir, relFile);
   return fs.existsSync(full) ? pathToFileURL(full).href : null;
 }
 
-function getBuiltinPack() {
-  const manifestPath = path.join(RIG_DIR, 'rig_spec.json');
+function buildLiveRigPack({ id, name, rigDir, defaultVersion, actionMenu }) {
+  const manifestPath = path.join(rigDir, 'rig_spec.json');
   let rig = null;
   try {
     const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -43,19 +44,20 @@ function getBuiltinPack() {
     for (const [stateName, entry] of Object.entries(spec.states || {})) {
       const urls = {};
       for (const [partName, meta] of Object.entries(entry.parts || {})) {
-        urls[partName] = toRigUrl(meta?.file);
+        urls[partName] = toRigUrl(rigDir, meta?.file);
       }
       imageUrls[stateName] = urls;
     }
     const propUrls = {};
     for (const [propName, meta] of Object.entries(spec.props || {})) {
-      propUrls[propName] = toRigUrl(meta?.file);
+      propUrls[propName] = toRigUrl(rigDir, meta?.file);
     }
     const spinUrls = Array.isArray(spec.spinFrames)
-      ? spec.spinFrames.map((meta) => toRigUrl(meta?.file))
+      ? spec.spinFrames.map((meta) => toRigUrl(rigDir, meta?.file))
       : [];
     rig = {
-      version: spec.version || 7,
+      version: spec.version || defaultVersion,
+      kind: spec.kind || 'astral-neko',
       canvasSize: spec.canvasSize || 1024,
       spec,
       imageUrls,
@@ -67,14 +69,34 @@ function getBuiltinPack() {
   }
 
   return {
-    id: 'builtin-astral-neko',
+    id,
     kind: 'live-rig',
-    name: '星辉洛丽塔紫猫娘 Agy（v7 全图层物理版）',
+    name,
     author: 'agy-pet',
     facing: 1,
     rig,
-    actionMenu: BUILTIN_ACTIONS
+    actionMenu
   };
+}
+
+function getBuiltinPack() {
+  return buildLiveRigPack({
+    id: 'builtin-celestial-mage',
+    name: '星穹魔法师 Agy（v8 全图层版）',
+    rigDir: MAGE_RIG_DIR,
+    defaultVersion: 8,
+    actionMenu: MAGE_ACTIONS
+  });
+}
+
+function getLegacyV7Pack() {
+  return buildLiveRigPack({
+    id: 'builtin-astral-neko',
+    name: '星辉洛丽塔紫猫娘 Agy（v7 经典版）',
+    rigDir: LEGACY_RIG_DIR,
+    defaultVersion: 7,
+    actionMenu: BUILTIN_ACTIONS
+  });
 }
 
 function loadPackFromDir(packDir) {
@@ -89,7 +111,7 @@ function loadPackFromDir(packDir) {
   if (!raw || typeof raw !== 'object') return null;
 
   const id = String(raw.id || path.basename(packDir)).trim();
-  if (!id || id === 'builtin-astral-neko') return null;
+  if (!id || id === 'builtin-celestial-mage' || id === 'builtin-astral-neko') return null;
 
   const states = {};
   for (const [stateName, list] of Object.entries(raw.states || {})) {
@@ -130,8 +152,8 @@ function loadPackFromDir(packDir) {
 }
 
 function scanPacks(roots) {
-  const packs = [getBuiltinPack()];
-  const seen = new Set([packs[0].id]);
+  const packs = [getBuiltinPack(), getLegacyV7Pack()];
+  const seen = new Set(packs.map((p) => p.id));
   for (const root of roots) {
     if (!root || !fs.existsSync(root)) continue;
     let entries;
@@ -155,5 +177,6 @@ function scanPacks(roots) {
 module.exports = {
   scanPacks,
   getBuiltinPack,
+  getLegacyV7Pack,
   loadPackFromDir
 };

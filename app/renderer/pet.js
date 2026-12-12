@@ -252,6 +252,8 @@
     }
     if (wanderState) return 'idle';
     const p = targetPose || 'idle';
+    const isMagePack = activePack.kind === 'live-rig' && activePack.rig?.kind === 'celestial-mage';
+    if (isMagePack && p === 'sleep') return 'idle';
     if (p === 'idle' && idleSpinUntil > 0) return 'spin';
     if (p === 'waiting_bg') return 'thinking';
     if (p === 'canceled' || p === 'walk' || p === 'wander') return 'idle';
@@ -274,9 +276,12 @@
     rigCanvas.classList.remove('hidden');
     rigEngine.setPose(pose);
 
+    const isMageRig = activePack.kind === 'live-rig' && activePack.rig?.kind === 'celestial-mage';
     if (pose === 'done') {
-      triggerSquash(0.80, 'floor');
-      spawnSparkles('celebrate', 10);
+      if (!isMageRig) {
+        triggerSquash(0.84, 'floor');
+        spawnSparkles('celebrate', 10);
+      }
     } else if (pose === 'error') {
       triggerSquash(0.82, 'floor');
     }
@@ -569,7 +574,7 @@
   }
 
   function maybeStartIdleAct(now) {
-    if (drag.active || throwState || wanderState || targetPose !== 'idle') {
+    if (!activePack.rig?.spec?.spinLoopClosed || drag.active || throwState || wanderState || targetPose !== 'idle') {
       if (idleSpinUntil > 0) {
         idleSpinUntil = 0;
         syncPoseDisplay();
@@ -620,8 +625,9 @@
     const h = metrics.petBox + 44;
     particleAcc += dt;
 
-    // v7 renderer natively draws matte outlined `Zzz` for sleep and twinkling Gemini stars for happy/done
-    if (pose === 'sleep') {
+    const isMageRig = activePack.kind === 'live-rig' && activePack.rig?.kind === 'celestial-mage';
+    // v8 mage natively renders staff-tip orbital magic (thinking/working) and Gemini sparks (done)
+    if (pose === 'sleep' || (isMageRig && (pose === 'done' || pose === 'happy' || pose === 'working' || pose === 'thinking'))) {
       particleAcc = 0;
     } else if (pose === 'error' && particleAcc >= 0.85) {
       particleAcc = 0;
@@ -647,8 +653,8 @@
       });
     }
 
-    // Synchronized typing key-sparks while hands tap the starry holographic keyboard!
-    if (pose === 'working') {
+    // Synchronized typing key-sparks while hands tap the starry holographic keyboard (legacy v7 rig only)
+    if (!isMageRig && pose === 'working') {
       keySparkAcc += dt;
       if (keySparkAcc >= 0.24) {
         keySparkAcc = 0;
