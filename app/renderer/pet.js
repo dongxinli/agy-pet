@@ -1192,7 +1192,7 @@
     window.agyPet.onCursorGaze((g) => {
       if (g && !drag.dragging) {
         lastWorldGaze = g;
-        if ((Number(g.dist) || 9999) < 380) wakeRenderLoop();
+        if ((Number(g.dist) || 9999) < 1350) wakeRenderLoop();
       }
     });
   }

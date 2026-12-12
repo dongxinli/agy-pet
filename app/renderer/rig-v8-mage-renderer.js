@@ -2745,7 +2745,14 @@
       c.save();
       applyBodyXform(c);
 
-      // 1. Pre-baked watercolor star-river back hair (depth AO + brim AO + aurora sheen + inner rim) + live star twinkles
+      // 1. Rear starry hat underside sits BEHIND back hair & ears (exact 3D depth order: rear brim -> back hair -> body -> head -> front hat!)
+      c.save();
+      applyHeadXform(c);
+      applyHatXform(c);
+      this.drawPart(c, sImgs.hat_brim_back, sParts.hat_brim_back, 0, 0, 0, hatMidX, hatJ[1], brimScaleX, 1);
+      c.restore();
+
+      // 2. Pre-baked watercolor star-river back hair IN FRONT OF rear hat brim (never sliced off by rear brim!) + live star twinkles
       if (sImgs.hair_back && sParts.hair_back) {
         const hbBase = sParts.hair_back;
         const litHair = this._getLitPart('hair_back', sImgs.hair_back, hbBase, (t) => {
@@ -2788,13 +2795,6 @@
         this.drawHairGalaxyTwinkles(c, hbM, hbOpts, this.spec.hairStars, closedIdle ? 'thinking' : stateName, u, timeSec, thinkBoost + nightBoost);
         c.restore();
       }
-
-      // 2. Rear starry hat underside shares exact rigid transform & brimScaleX with `hat_front` (0px split!)
-      c.save();
-      applyHeadXform(c);
-      applyHatXform(c);
-      this.drawPart(c, sImgs.hat_brim_back, sParts.hat_brim_back, 0, 0, 0, hatMidX, hatJ[1], brimScaleX, 1);
-      c.restore();
 
       // 3. 6-layer Physics-Driven Storybook Outfit (zero per-frame FBO switches via pre-baked Contact AO & foil sheen!)
       const shL = j.shoulder_L || [336, 618];
@@ -3091,25 +3091,27 @@
           hctx.setTransform(1, 0, 0, 1, 0, 0);
           hctx.clearRect(0, 0, hw, hh);
           hctx.imageSmoothingEnabled = true;
-          hctx.imageSmoothingQuality = 'high';
+          hctx.imageSmoothingQuality = 'medium';
           this.drawNativeLive2DFace(hctx, sImgs, nativeFace, hw, hh, gx, gy, blink, squint, eyeGlow, faceTime, blushOpt);
           this.drawNativeWatercolorMouth(hctx, sImgs, nativeFace.mouth, chantOpen, squint);
           // Embed crown-only brim depth shadow directly inside cached `wcHead` (top 38% hair only -> ZERO face darkening, ZERO extra FBO!)
+          if (!hb.crownGrad) {
+            const cg = hctx.createLinearGradient(0, 0, 0, hh * 0.42);
+            cg.addColorStop(0.0, 'rgba(46, 40, 102, 0.28)');
+            cg.addColorStop(0.65, 'rgba(54, 46, 112, 0.10)');
+            cg.addColorStop(1.0, 'rgba(54, 46, 112, 0)');
+            hb.crownGrad = cg;
+          }
           hctx.save();
           hctx.globalCompositeOperation = 'source-atop';
-          const cg = hctx.createLinearGradient(0, 0, 0, hh * 0.42);
-          cg.addColorStop(0.0, 'rgba(46, 40, 102, 0.28)');
-          cg.addColorStop(0.65, 'rgba(54, 46, 112, 0.10)');
-          cg.addColorStop(1.0, 'rgba(54, 46, 112, 0)');
-          hctx.fillStyle = cg;
+          hctx.fillStyle = hb.crownGrad;
           hctx.fillRect(0, 0, hw, hh * 0.45);
           hctx.restore();
         }
-        const flatTurn = compactMesh && Math.abs(yaw) < 0.18 && Math.abs(pitch) < 0.14;
+        // Strictly continuous 2.5D head turn (only bypass strip mesh when truly facing straight front -> ZERO pop at yaw=0.18!)
+        const flatTurn = Math.abs(yaw) < 0.006 && Math.abs(pitch) < 0.006;
         if (flatTurn) {
-          const hwScaled = headMeta.w * headScaleX;
-          const hxDraw = headMeta.x + (headMeta.w - hwScaled) * 0.5 + yaw * 4.5;
-          c.drawImage(hb.canvas, hxDraw, headMeta.y + pitch * 2.2, hwScaled, headMeta.h);
+          c.drawImage(hb.canvas, headMeta.x, headMeta.y, headMeta.w, headMeta.h);
         } else {
           const headSlices = compactMesh ? 8 : 14;
           this.drawSphericalXMesh(c, hb.canvas, headMeta, headSlices, yaw, pitch, headWarpOpts);
@@ -3145,7 +3147,7 @@
         }, true);
         c.save();
         applyHatXform(c);
-        if (compactMesh && Math.abs(yaw) < 0.18 && Math.abs(pitch) < 0.14) {
+        if (Math.abs(yaw) < 0.006 && Math.abs(pitch) < 0.006) {
           this.drawPart(c, litHat, hf, 0, 0, 0, hatMidX, hatJ[1], brimScaleX, 1);
         } else {
           this.drawPerspectiveHat(c, litHat, hf, hatSlices, yaw, pitch, brimScaleX);

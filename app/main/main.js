@@ -124,6 +124,7 @@ let lastGazeX = 0;
 let lastGazeY = 0;
 let lastCursorScreenX = Number.NaN;
 let lastCursorScreenY = Number.NaN;
+let lastCursorMovedAt = 0;
 let lastTrayTooltip = '';
 let manualPoseOverride = null;
 let manualPoseTimer = null;
@@ -802,15 +803,20 @@ function refreshTrayMenu(snapshot = store ? store.getSnapshot() : null) {
  */
 function startPointerFallbackWatchdog() {
   const stepWatchdog = () => {
-    let nextDelay = 180;
+    let nextDelay = 160;
     if (petWindow && !petWindow.isDestroyed() && petWindow.isVisible()) {
+      const now = Date.now();
       const pt = screen.getCursorScreenPoint();
       const moved = pt.x !== lastCursorScreenX || pt.y !== lastCursorScreenY;
       lastCursorScreenX = pt.x;
       lastCursorScreenY = pt.y;
+      if (moved) lastCursorMovedAt = now;
 
       const bodyLeft = currentBounds.x + currentOffset.x;
       const bodyTop = currentBounds.y + currentOffset.y;
+      const eyeCx = bodyLeft + metrics.petBox * 0.5;
+      const eyeCy = bodyTop + metrics.petBox * 0.41;
+      const dist = Math.round(Math.hypot(pt.x - eyeCx, pt.y - eyeCy));
       const inBody =
         pt.x >= bodyLeft &&
         pt.x <= bodyLeft + metrics.petBox &&
@@ -824,12 +830,9 @@ function startPointerFallbackWatchdog() {
           pt.y <= bodyTop + metrics.petBox + 88);
 
       if (moved && petReady) {
-        const eyeCx = bodyLeft + metrics.petBox * 0.5;
-        const eyeCy = bodyTop + metrics.petBox * 0.41;
-        const dist = Math.round(Math.hypot(pt.x - eyeCx, pt.y - eyeCy));
         const gx = Math.max(-1, Math.min(1, (pt.x - eyeCx) / 420));
         const gy = Math.max(-1, Math.min(1, (pt.y - eyeCy) / 340));
-        const deltaThresh = dist < 380 ? 0.024 : 0.065;
+        const deltaThresh = dist < 1350 ? 0.012 : 0.05;
         if (Math.abs(gx - lastGazeX) > deltaThresh || Math.abs(gy - lastGazeY) > deltaThresh) {
           lastGazeX = gx;
           lastGazeY = gy;
@@ -840,17 +843,19 @@ function startPointerFallbackWatchdog() {
       if (inputBusy) {
         offBodyMs = 0;
         if (windowIgnored) setWindowIgnore(false);
-        nextDelay = 60;
+        nextDelay = 32;
       } else {
+        const cursorActive = dist < 1350 && now - lastCursorMovedAt < 420;
         if (!inBody) {
-          offBodyMs += windowIgnored ? 180 : 60;
+          offBodyMs += windowIgnored ? nextDelay : 60;
           if (offBodyMs >= 120 && !windowIgnored) {
             setWindowIgnore(true);
           }
         } else {
           offBodyMs = 0;
         }
-        if (nearBody || !windowIgnored) nextDelay = 60;
+        if (cursorActive) nextDelay = 32;
+        else if (nearBody || !windowIgnored) nextDelay = 60;
       }
     }
     pointerWatchTimer = setTimeout(stepWatchdog, nextDelay);

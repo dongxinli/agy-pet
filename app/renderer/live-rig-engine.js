@@ -391,32 +391,34 @@
 
     /**
      * Smooth & low-power adaptive target FPS:
-     *  - 60 fps: direct interaction (headpat, pokes, drag/fling, spin), ALL autonomous idle fidgets, and near-pet gaze
-     *  - 45 fps: natural double-blink window inside calm idle (cached 28-slot sub-ring -> silky eyelids, ~0.15 duty cycle!)
-     *  - 32 fps: steady graceful spellcasting (`thinking`), task-complete sparks (`happy`), or distant cursor turn settle
-     *  - 15 fps: calm breathing idle (cached 60-slot HQ ring -> fluid breathing & < 5% single-core CPU / 0% GPU!)
+     *  - 60 fps: direct interaction (headpat, pokes, drag/fling, spin), ALL idle fidgets, and ANY active gaze/head-turn motion
+     *  - 45 fps: natural double-blink window inside calm idle (cached 28-slot sub-ring -> silky eyelids)
+     *  - 32 fps: steady graceful spellcasting (`thinking`) or task-complete sparks (`happy`)
+     *  - 15 fps: calm stationary breathing idle (cached 60-slot HQ ring -> fluid breathing & low idle CPU / 0% GPU!)
      */
     getTargetFps() {
       if (this.needsHighFps()) return 60;
       if (this.rigState === 'thinking' || this.rigState === 'happy') return 32;
-      const cursorRecent =
-        this.isMageRig &&
-        this.gazeTarget.active &&
-        this.lastCursorActiveTime > 0 &&
-        (this.time - this.lastCursorActiveTime) < 0.45;
-      if (cursorRecent) return this.lastCursorDist < 380 ? 60 : 30;
-      if (this.isMageRig && (Math.abs(this.sp.yaw.v) > 0.30 || Math.abs(this.sp.pitch.v) > 0.30)) {
-        return this.lastCursorDist < 380 ? 60 : 30;
-      }
       if (this.isIdleBlinkWindow()) return 45;
       return 15;
     }
 
     needsHighFps() {
+      const gazeMoving =
+        this.isMageRig &&
+        this.gazeTarget.active &&
+        (
+          (this.lastCursorActiveTime > 0 && (this.time - this.lastCursorActiveTime) < 0.55) ||
+          Math.hypot(this.gazeCur.x - this.gazeTarget.x, this.gazeCur.y - this.gazeTarget.y) > 0.008 ||
+          Math.abs(this.sp.yaw.v) > 0.10 ||
+          Math.abs(this.sp.pitch.v) > 0.08 ||
+          Math.abs(this.sp.bodyYaw.v) > 0.06
+        );
       return (
         this.rigState === 'spin' ||
         this.spinPhase !== 'none' ||
         Boolean(this.idleFidget) ||
+        gazeMoving ||
         this.fadeAlpha > 0.01 ||
         this.petSmooth > 0.001 ||
         this.petHappiness > 0.001 ||
@@ -1075,7 +1077,7 @@
       const falloff = clamp(1 - Math.max(0, safeDist - 520) / 1100, 0.22, 1.0);
       const nextX = clamp((Number(gx) || 0) * m * falloff, -1, 1);
       const nextY = clamp((Number(gy) || 0) * falloff, -1, 1);
-      if (Math.hypot(nextX - this.gazeTarget.x, nextY - this.gazeTarget.y) > 0.015) {
+      if (Math.hypot(nextX - this.gazeTarget.x, nextY - this.gazeTarget.y) > 0.008) {
         this.lastCursorActiveTime = this.time;
       }
       this.gazeTarget.x = nextX;
@@ -2237,12 +2239,12 @@
         gemMode: isCelebrate ? 'celebrate' : 'calm',
         unmirrorText: this.mirrorFlag === -1,
         useClosedIdleCycle: this.rigState === 'idle',
-        quality: px <= 340 ? 'high' : 'medium'
+        quality: 'medium'
       });
 
       out.save();
       if (useRealtimeDirectSharp) {
-        const sharpAmt = px <= 320 ? 0.30 : (px <= 480 ? 0.18 : 0.0);
+        const sharpAmt = px <= 320 ? 0.32 : (px <= 480 ? 0.18 : 0.0);
         if (sharpAmt > 0.02) {
           this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
         }

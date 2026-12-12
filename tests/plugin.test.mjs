@@ -601,11 +601,12 @@ test('AgyLiveRigEngine batch-2 physics/mood links & SoundFX storybook chimes wor
   engine.fadeAlpha = 0;
   for (let i = 0; i < 60; i += 1) engine.step(1 / 30, 12000 + i * 33.3);
   assert.equal(engine.getTargetFps(), 32);
-  // Distant cursor settles smoothly at 30 fps; near-pet cursor & direct pokes wake full 60 fps!
+  // Moving cursor anywhere in gaze range wakes full 60 fps for silky head-turn tracking!
   engine.setPose('idle');
   engine.fadeAlpha = 0;
   engine.setCursorGaze(0.65, -0.2, 820, 1);
-  assert.equal(engine.getTargetFps(), 30);
+  assert.equal(engine.needsHighFps(), true);
+  assert.equal(engine.getTargetFps(), 60);
   engine.setCursorGaze(-0.4, 0.15, 220, 1);
   assert.equal(engine.getTargetFps(), 60);
   engine.pokeHat('L', 1.0);
