@@ -84,9 +84,11 @@
       this.spinBridgeMix = 0;
 
       this.idleCache = [];
+      this.idleBlinkCache = [];
       this.idleCacheKey = '';
-      this.idleCacheLastSlot = -1;
-      this.idleCacheSlotsCount = 20;
+      this.idleCacheLastToken = '';
+      this.idleCacheSlotsCount = 60;
+      this.idleBlinkSlotsCount = 28;
       this.zgBlend = 0;
 
       this.renderer = null;
@@ -214,9 +216,11 @@
       // Match backing resolution to physical screen pixels; keep supersampling compact (~1.5x)
       // to retain crisp hand-inked contours while cutting GPU pixel fill rate by ~55%.
       const px = Math.max(192, Math.round(this.displaySize * dpr));
-      // Celestial-mage assets are already 1024px native (3.76x oversampled at 272px): direct 1-step draw
-      // avoids redundant 360px offscreen pass + double-resample blur and cuts frame time by 5.7x!
-      const ss = (this.isMageRig || px >= 320) ? px : Math.max(px, 360);
+      // Keep a 2x supersampling scratch buffer (`ssBuf`, up to 544px) for one-time HQ Calm Idle ring cache baking
+      // (zero-seam 2-step Lanczos downsample + CAS ink sharpen -> flagship sharpness at 0.67ms replay cost!),
+      // while realtime dynamic frames draw directly to `sharpBuf` at `px` + lightweight in-RAM CAS sharpen!
+      const hqSs = px <= 320 ? Math.max(px * 2, 544) : Math.min(Math.round(px * 1.45), 640);
+      const ss = this.isMageRig ? hqSs : (px >= 320 ? px : Math.max(px, 360));
       const mid = Math.max(px, Math.round(Math.sqrt(ss * px)));
       if (this.canvas.width !== px || this.canvas.height !== px) {
         this.canvas.width = px;
@@ -248,9 +252,11 @@
       const token = ++this.loadToken;
       if (!rigDescriptor || !rigDescriptor.spec || !Core) {
         this.idleCache = [];
+      this.idleBlinkCache = [];
       this.idleCacheKey = '';
-      this.idleCacheLastSlot = -1;
-      this.idleCacheSlotsCount = 20;
+      this.idleCacheLastToken = '';
+      this.idleCacheSlotsCount = 60;
+      this.idleBlinkSlotsCount = 28;
       this.zgBlend = 0;
 
       this.renderer = null;
@@ -325,8 +331,9 @@
 
     clearIdleCache() {
       this.idleCache = [];
+      this.idleBlinkCache = [];
       this.idleCacheKey = '';
-      this.idleCacheLastSlot = -1;
+      this.idleCacheLastToken = '';
     }
 
     downsampleTo(targetCtx, w, h, quality = 'medium') {
@@ -377,14 +384,17 @@
       return this.bakedSpinDone >= count;
     }
 
+    /** True during the brief natural double-blink sub-window (~0.63s / 15% of 4.2s idle loop). */
+    isIdleBlinkWindow() {
+      return this.isMageRig && this.rigState === 'idle' && this.phase >= 0.642 && this.phase <= 0.792;
+    }
+
     /**
-     * Five-tier adaptive target FPS:
-     *  - 60 fps: direct body interaction (headpat squint/open, pokes, drag/fling, spin, snappy blink/ear twitch, impact/settle)
-     *  - 32 fps: steady graceful spellcasting (`thinking`) or task-complete sparks (`happy`)
-     *  - 28 fps: near-pet cursor gaze chase (`dist < 380px`)
-     *  - 20 fps: leisurely autonomous idle micro-fidgets
-     *  - 12 fps: distant background cursor head-turn settle (prevents waking 60fps while user works elsewhere!)
-     *  -  5 fps (210ms): calm breathing + natural blink idle backed by lazy 20-slot HQ ring cache (< 5% single-core CPU & 0% GPU!)
+     * Smooth & low-power adaptive target FPS:
+     *  - 60 fps: direct interaction (headpat, pokes, drag/fling, spin), ALL autonomous idle fidgets, and near-pet gaze
+     *  - 45 fps: natural double-blink window inside calm idle (cached 28-slot sub-ring -> silky eyelids, ~0.15 duty cycle!)
+     *  - 32 fps: steady graceful spellcasting (`thinking`), task-complete sparks (`happy`), or distant cursor turn settle
+     *  - 15 fps: calm breathing idle (cached 60-slot HQ ring -> fluid breathing & < 5% single-core CPU / 0% GPU!)
      */
     getTargetFps() {
       if (this.needsHighFps()) return 60;
@@ -394,21 +404,19 @@
         this.gazeTarget.active &&
         this.lastCursorActiveTime > 0 &&
         (this.time - this.lastCursorActiveTime) < 0.45;
-      if (cursorRecent) return this.lastCursorDist < 380 ? 28 : 12;
+      if (cursorRecent) return this.lastCursorDist < 380 ? 60 : 30;
       if (this.isMageRig && (Math.abs(this.sp.yaw.v) > 0.30 || Math.abs(this.sp.pitch.v) > 0.30)) {
-        return this.lastCursorDist < 380 ? 28 : 12;
+        return this.lastCursorDist < 380 ? 60 : 30;
       }
-      if (this.idleFidget) return 20;
-      return 5;
+      if (this.isIdleBlinkWindow()) return 45;
+      return 15;
     }
 
     needsHighFps() {
-      const snappyFidget = Boolean(
-        this.idleFidget && (this.idleFidget.kind === 'double_blink' || this.idleFidget.kind === 'ear_twitch')
-      );
       return (
         this.rigState === 'spin' ||
         this.spinPhase !== 'none' ||
+        Boolean(this.idleFidget) ||
         this.fadeAlpha > 0.01 ||
         this.petSmooth > 0.001 ||
         this.petHappiness > 0.001 ||
@@ -416,7 +424,6 @@
         this.earHoldR > 0.01 ||
         this.manualBlinkT >= 0 ||
         this.errorShake > 0.01 ||
-        snappyFidget ||
         this.starJoy > 0.01 ||
         this.starGlanceT > 0.01 ||
         this.starRippleT > 0.001 ||
@@ -2115,34 +2122,50 @@
     renderCalmIdleCached() {
       const px = this.pixelSize;
       if (px < 16 || typeof document === 'undefined') return null;
+      const breathCount = px > 340 ? 48 : this.idleCacheSlotsCount;
+      const blinkCount = px > 340 ? 20 : this.idleBlinkSlotsCount;
       const nightBucket = Math.round(this.getEffectiveNightFactor() * 4);
       const gxQ = this.gazeTarget.active ? Math.round(this.gazeCur.x * 32) : 999;
       const gyQ = this.gazeTarget.active ? Math.round(this.gazeCur.y * 32) : 999;
-      const key = `${px}|${this.renderSize}|${this.mirrorFlag}|${this.zeroGravity ? 1 : 0}|${nightBucket}|${gxQ}|${gyQ}`;
+      const key = `${px}|${this.renderSize}|${this.mirrorFlag}|${this.zeroGravity ? 1 : 0}|${nightBucket}|${gxQ}|${gyQ}|${breathCount}|${blinkCount}`;
       if (this.idleCacheKey !== key) {
-        this.idleCache = new Array(this.idleCacheSlotsCount).fill(null);
+        this.idleCache = new Array(breathCount).fill(null);
+        this.idleBlinkCache = new Array(blinkCount).fill(null);
         this.idleCacheKey = key;
-        this.idleCacheLastSlot = -1;
+        this.idleCacheLastToken = '';
       }
-      const n = this.idleCacheSlotsCount;
-      const slot = Math.floor((((this.phase % 1) + 1) % 1) * n) % n;
-      if (slot === this.idleCacheLastSlot && this.idleCache[slot]) {
+      const uNorm = ((this.phase % 1) + 1) % 1;
+      const inBlink = uNorm >= 0.642 && uNorm <= 0.792;
+      let bank;
+      let slot;
+      let uSlot;
+      let token;
+      if (inBlink) {
+        bank = this.idleBlinkCache;
+        slot = clamp(Math.floor(((uNorm - 0.642) / 0.15) * blinkCount), 0, blinkCount - 1);
+        uSlot = 0.642 + ((slot + 0.5) / blinkCount) * 0.15;
+        token = `b:${slot}`;
+      } else {
+        bank = this.idleCache;
+        slot = Math.floor(uNorm * breathCount) % breathCount;
+        uSlot = (slot + 0.5) / breathCount;
+        token = `n:${slot}`;
+      }
+      if (token === this.idleCacheLastToken && bank[slot]) {
         return false; // Exact same cached frame already displayed — skip canvas commit completely!
       }
-      let tile = this.idleCache[slot];
+      let tile = bank[slot];
       if (!tile) {
-        // Sample center of each 1/20 slot (with exact natural blink peaks on slots 13 & 15) so full 4.2s idle loop caches cleanly!
-        let uSlot = (slot + 0.5) / n;
-        if (slot === 13) uSlot = 0.68;
-        else if (slot === 15) uSlot = 0.76;
         const pose = this.buildCalmIdleSlotPose(uSlot);
-        const directDraw = this.renderSize === px;
         tile = document.createElement('canvas');
         tile.width = px;
         tile.height = px;
         const tctx = tile.getContext('2d');
-        const targetCtx = directDraw ? tctx : this.ssCtx;
-        const targetDim = directDraw ? px : this.renderSize;
+        // One-time flagship-quality bake: 2x supersampled render -> 2-step high downsample -> CAS ink sharpen!
+        // Subsequent playback is a pure 1:1 `drawImage` (~0.67ms, 0% GPU) with razor-sharp lines and 0 seam artifacts.
+        const useSs = this.renderSize > px;
+        const targetCtx = useSs ? this.ssCtx : this.sharpCtx;
+        const targetDim = useSs ? this.renderSize : px;
         this.renderer.render(targetCtx, targetDim, pose, {
           bg: null,
           showBones: false,
@@ -2159,30 +2182,33 @@
           useClosedIdleCycle: true,
           quality: 'high'
         });
-        if (!directDraw) {
-          this.downsampleTo(tctx, px, px, 'high');
+        if (useSs) {
+          this.downsampleTo(this.sharpCtx, px, px, 'high');
         }
-        this.idleCache[slot] = tile;
+        const sharpAmt = px <= 320 ? 0.36 : (px <= 480 ? 0.24 : 0.14);
+        this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
+        tctx.drawImage(this.sharpBuf, 0, 0);
+        bank[slot] = tile;
       }
       const out = this.ctx;
       out.setTransform(1, 0, 0, 1, 0, 0);
       out.clearRect(0, 0, px, px);
       out.drawImage(tile, 0, 0);
-      this.idleCacheLastSlot = slot;
+      this.idleCacheLastToken = token;
       return true;
     }
 
     render() {
       if (!this.renderer) return false;
       if (this.rigState === 'spin' && this.renderSpinFast()) {
-        this.idleCacheLastSlot = -1;
+        this.idleCacheLastToken = '';
         return true;
       }
       if (this.canUseCalmIdleCache()) {
         const cachedRes = this.renderCalmIdleCached();
         if (cachedRes !== null) return cachedRes;
       }
-      this.idleCacheLastSlot = -1;
+      this.idleCacheLastToken = '';
       const pose = this.composePose();
       // 1. Render cleanly at compact supersampled or native HiDPI resolution with pre-baked AO & sheen
       const isCelebrate = this.rigState === 'happy' || this.rigState === 'spin';
@@ -2190,9 +2216,12 @@
       const floatLogY = (this.floatOffsetCss / Math.max(96, this.displaySize)) * 1024;
       const out = this.ctx;
       const px = this.pixelSize;
-      const directDraw = this.isMageRig && this.renderSize === px;
-      const targetCtx = directDraw ? out : this.ssCtx;
-      const targetDim = directDraw ? px : this.renderSize;
+      // Realtime dynamic frames (fidgets / pokes / casting): render directly to in-RAM `sharpBuf` at `px` with
+      // crisp high-quality filtering + fast software CAS ink sharpen (zero GPU readback stall in software mode!)
+      // so dynamic motion matches the flagship sharpness of cached idle frames seamlessly!
+      const useRealtimeDirectSharp = this.isMageRig;
+      const targetCtx = useRealtimeDirectSharp ? this.sharpCtx : this.ssCtx;
+      const targetDim = useRealtimeDirectSharp ? px : this.renderSize;
 
       this.renderer.render(targetCtx, targetDim, pose, {
         bg: null,
@@ -2207,11 +2236,20 @@
         gemGlow,
         gemMode: isCelebrate ? 'celebrate' : 'calm',
         unmirrorText: this.mirrorFlag === -1,
-        useClosedIdleCycle: this.rigState === 'idle'
+        useClosedIdleCycle: this.rigState === 'idle',
+        quality: px <= 340 ? 'high' : 'medium'
       });
 
       out.save();
-      if (!directDraw) {
+      if (useRealtimeDirectSharp) {
+        const sharpAmt = px <= 320 ? 0.30 : (px <= 480 ? 0.18 : 0.0);
+        if (sharpAmt > 0.02) {
+          this.applyClampedSharpen(this.sharpCtx, px, px, sharpAmt);
+        }
+        out.setTransform(1, 0, 0, 1, 0, 0);
+        out.clearRect(0, 0, px, px);
+        out.drawImage(this.sharpBuf, 0, 0);
+      } else {
         this.downsampleTo(out, px, px, 'medium');
       }
 

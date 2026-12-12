@@ -570,9 +570,9 @@ test('AgyLiveRigEngine batch-2 physics/mood links & SoundFX storybook chimes wor
   sfx.play('pulse');
   assert.equal(toneCount, 5);
 
-  // 5. Five-tier power-saving adaptive FPS + Calm Idle 20-slot HQ ring cache:
-  //    calm idle (even with zeroGravity + stationary cursor) drops to 5 fps and hits the 20-slot HQ ring cache,
-  //    distant office cursor stays low-power at 12 fps, near-pet gaze runs at 28 fps, spellcasting at 32 fps, pokes at 60 fps!
+  // 5. Smooth low-power adaptive FPS + Dual-Bank Calm Idle Ring Cache (60 breath + 28 blink slots):
+  //    calm breathing runs smoothly at 15 fps (cached), natural double-blink boosts to 45 fps (cached),
+  //    all autonomous idle fidgets & near-pet interactions run at full 60 fps, steady casting at 32 fps!
   engine.setPose('idle');
   engine.setZeroGravity(true);
   engine.setUnreadError(false);
@@ -583,29 +583,31 @@ test('AgyLiveRigEngine batch-2 physics/mood links & SoundFX storybook chimes wor
   for (let i = 0; i < 120; i += 1) engine.step(1 / 30, 8000 + i * 33.3);
   engine.phase = 0.25;
   assert.equal(engine.needsHighFps(), false);
-  assert.equal(engine.getTargetFps(), 5);
+  assert.equal(engine.getTargetFps(), 15);
   assert.equal(engine.canUseCalmIdleCache(), true);
-  // Natural blink slot inside idle loop stays on calm cached 5 fps cadence
+  // Natural double-blink sub-window boosts to silky 45 fps while staying cached in blink bank!
   engine.phase = 0.68;
-  assert.equal(engine.getTargetFps(), 5);
+  assert.equal(engine.isIdleBlinkWindow(), true);
+  assert.equal(engine.getTargetFps(), 45);
   assert.equal(engine.canUseCalmIdleCache(), true);
   engine.phase = 0.25;
-  // Leisurely idle fidget uses smooth 20 fps cadence (only snappy blinks/ear twitches need 60 fps)
+  // Every autonomous idle fidget runs at full 60 fps for crisp, fluid motion
   engine.triggerIdleFidget('curious_scan');
-  assert.equal(engine.getTargetFps(), 20);
+  assert.equal(engine.needsHighFps(), true);
+  assert.equal(engine.getTargetFps(), 60);
   engine.idleFidget = null;
   // Steady spellcasting uses smooth 32 fps cadence
   engine.setPose('thinking');
   engine.fadeAlpha = 0;
   for (let i = 0; i < 60; i += 1) engine.step(1 / 30, 12000 + i * 33.3);
   assert.equal(engine.getTargetFps(), 32);
-  // Distant cursor motion stays gentle (12 fps); near-pet cursor uses 28 fps; direct poke wakes 60 fps!
+  // Distant cursor settles smoothly at 30 fps; near-pet cursor & direct pokes wake full 60 fps!
   engine.setPose('idle');
   engine.fadeAlpha = 0;
   engine.setCursorGaze(0.65, -0.2, 820, 1);
-  assert.equal(engine.getTargetFps(), 12);
+  assert.equal(engine.getTargetFps(), 30);
   engine.setCursorGaze(-0.4, 0.15, 220, 1);
-  assert.equal(engine.getTargetFps(), 28);
+  assert.equal(engine.getTargetFps(), 60);
   engine.pokeHat('L', 1.0);
   assert.equal(engine.needsHighFps(), true);
   assert.equal(engine.getTargetFps(), 60);

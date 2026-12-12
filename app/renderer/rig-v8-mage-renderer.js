@@ -524,10 +524,10 @@
         rc.width = w;
         rc.height = h;
         const rctx = rc.getContext('2d');
-        const ix = 3.3 * sx;
-        const iy = 3.1 * sy;
-        const bx = 7.0 * sx;
-        const by = 6.6 * sy;
+        const ix = 4.2 * sx;
+        const iy = 4.0 * sy;
+        const bx = 7.6 * sx;
+        const by = 7.2 * sy;
         rctx.drawImage(img, ix, iy, w, h);
         rctx.globalCompositeOperation = 'destination-out';
         rctx.drawImage(img, bx, by, w, h);
@@ -535,9 +535,9 @@
         rctx.drawImage(img, 0, 0, w, h);
         rctx.globalCompositeOperation = 'source-in';
         const rg = rctx.createLinearGradient(0, 0, w * 0.85, h * 0.90);
-        rg.addColorStop(0.0, 'rgba(255, 251, 240, 0.22)');
-        rg.addColorStop(0.6, 'rgba(244, 240, 255, 0.12)');
-        rg.addColorStop(1.0, 'rgba(230, 236, 255, 0.04)');
+        rg.addColorStop(0.0, 'rgba(255, 251, 240, 0.15)');
+        rg.addColorStop(0.6, 'rgba(244, 240, 255, 0.08)');
+        rg.addColorStop(1.0, 'rgba(230, 236, 255, 0.02)');
         rctx.fillStyle = rg;
         rctx.fillRect(0, 0, w, h);
         bctx.save();
@@ -694,9 +694,11 @@
       const cx = m.x + m.w * 0.5;
       const topY = m.y;
       const stretchY = clamp(1 - lift / Math.max(240, m.h), 0.91, 1.05);
-      const dh = (m.h * stretchY) / slices;
+      const totalH = m.h * stretchY;
+      const dh = totalH / slices;
       const sdh = sh / slices;
-      const overlap = 1.7;
+      // Guarantee >= 1.25 physical device pixels of exact aspect-locked overlap even at 272px (eliminates horizontal white seam lines!)
+      const padWorld = 4.8;
 
       for (let i = 0; i < slices; i += 1) {
         const u = (i + 0.5) / slices;
@@ -710,10 +712,11 @@
         const dyWave = hemWaveAmp > 0.1 && u > 0.64
           ? Math.sin(hemWavePhase + u * 4.4) * hemWaveAmp * smoothstep(0.64, 1.0, u) * 0.24
           : 0;
-        const sy = Math.max(0, i * sdh - 0.35);
-        const ssh = Math.min(sh - sy, sdh + 0.95);
+        const extraH = i < slices - 1 ? padWorld : 0;
+        const sy = i * sdh;
+        const ssh = Math.min(sh - sy, sdh + (extraH / Math.max(1, totalH)) * sh);
         const dy = topY + i * dh + dyWave;
-        ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + overlap);
+        ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + extraH);
       }
     }
 
@@ -798,7 +801,7 @@
       const left = cx - wScaled * 0.5;
       const mapX = (u) => left + wScaled * (u + bend * yaw * Math.sin(u * Math.PI));
       const mapY = (u) => m.y + shiftY + pitch * archY * Math.sin(u * Math.PI) + yaw * (u - 0.5) * (opts.tiltY ?? 0);
-      const padW = 3.8;
+      const padW = 4.8;
       for (let i = 0; i < cols; i += 1) {
         const u0 = i / cols;
         const u1 = (i + 1) / cols;
@@ -812,7 +815,7 @@
         const ssw = Math.min(sw - sx, (u1 - u0) * sw + (extraW / Math.max(1, wScaled)) * sw);
         const rowSy = 1 + (u1 - u0 - 1 / cols) * cols * (opts.volSy ?? 0.04);
         const dh = m.h * rowSy;
-        ctx.drawImage(img, sx, 0, ssw, sh, dx0 - 0.35, dy - (dh - m.h) * 0.5, dw, dh);
+        ctx.drawImage(img, sx, 0, ssw, sh, dx0, dy - (dh - m.h) * 0.5, dw, dh);
       }
     }
 
@@ -834,16 +837,18 @@
       const totalH = m.h * stretchY;
       const dh = totalH / rows;
       const sdh = sh / rows;
+      const padWorld = 4.8;
       for (let i = 0; i < rows; i += 1) {
         const v = (i + 0.5) / rows; // 0 = tall conical tip, 1 = front gold brim edge locked to hat_brim_back
         // Only the tall crown (v < 0.66) counter-shears gently in 3D space; the entire tilted lower brim stays strictly rigid
         const crownW = 1 - smoothstep(0.0, 0.66, v);
         const depthShift = -14.5 * crownW * yaw;
         const rowW = m.w * brimScaleX;
-        const sy = Math.max(0, i * sdh - 0.35);
-        const ssh = Math.min(sh - sy, sdh + 1.0);
+        const extraH = i < rows - 1 ? padWorld : 0;
+        const sy = i * sdh;
+        const ssh = Math.min(sh - sy, sdh + (extraH / Math.max(1, totalH)) * sh);
         const dy = baseBot - totalH + i * dh;
-        ctx.drawImage(img, 0, sy, sw, ssh, cx - rowW * 0.5 + depthShift, dy, rowW, dh + 1.6);
+        ctx.drawImage(img, 0, sy, sw, ssh, cx - rowW * 0.5 + depthShift, dy, rowW, dh + extraH);
       }
     }
 
@@ -2584,9 +2589,10 @@
       const cx = m.x + m.w * 0.5;
       const topY = m.y;
       const stretchY = clamp(1 - billowLift / Math.max(140, m.h), 0.89, 1.07);
-      const dh = (m.h * stretchY) / slices;
+      const totalH = m.h * stretchY;
+      const dh = totalH / slices;
       const sdh = sh / slices;
-      const overlap = 1.6;
+      const padWorld = 4.8;
 
       for (let i = 0; i < slices; i += 1) {
         const u = (i + 0.5) / slices;
@@ -2596,10 +2602,11 @@
         const scaleW = 1 + flare * w;
         const dw = m.w * scaleW;
         const dyLift = -billowLift * 0.22 * w;
-        const sy = Math.max(0, i * sdh - 0.35);
-        const ssh = Math.min(sh - sy, sdh + 1.0);
+        const extraH = i < slices - 1 ? padWorld : 0;
+        const sy = i * sdh;
+        const ssh = Math.min(sh - sy, sdh + (extraH / Math.max(1, totalH)) * sh);
         const dy = topY + i * dh + dyLift;
-        ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + overlap);
+        ctx.drawImage(img, 0, sy, sw, ssh, cx - dw * 0.5 + dx, dy, dw, dh + extraH);
       }
     }
 

@@ -874,8 +874,8 @@
     if (targetFps >= 55) {
       frameRafId = requestAnimationFrame(frame);
     } else {
-      // Sleep cleanly via timer for 28-32fps casting/near-gaze, 20fps fidgets, 12fps far-gaze, or 210ms (20-slot) calm idle!
-      const delayMs = targetFps >= 26 ? 30 : (targetFps >= 18 ? 48 : (targetFps >= 10 ? 80 : 206));
+      // Sleep cleanly via timer for 45fps natural blink, 30-32fps casting/far-gaze, or 15fps smooth cached calm idle!
+      const delayMs = targetFps >= 40 ? 20 : (targetFps >= 26 ? 30 : 64);
       frameTimerId = setTimeout(() => {
         frameTimerId = 0;
         frameRafId = requestAnimationFrame(frame);
@@ -895,10 +895,10 @@
     frameRafId = 0;
     const activePose = currentEffectivePose();
     const targetFps = computeTargetFps(activePose);
-    // Cap redraw cadence: 120 fps spin, 60 fps interaction, 28-32 fps casting/near-gaze, 20 fps fidgets, 12 fps far-gaze, 4.76 fps calm idle.
+    // Cap redraw cadence: 120 fps spin, 60 fps interaction/fidgets, 45 fps natural blink, 30-32 fps casting/gaze, 15 fps calm breathing.
     const minIntervalMs = targetFps >= 100
       ? 7.8
-      : (targetFps >= 55 ? 15.6 : (targetFps >= 26 ? 29.0 : (targetFps >= 18 ? 46.0 : (targetFps >= 10 ? 78.0 : 202.0))));
+      : (targetFps >= 55 ? 15.6 : (targetFps >= 40 ? 21.0 : (targetFps >= 26 ? 29.0 : 62.0)));
     const elapsedMs = now - lastNow;
     if (elapsedMs < minIntervalMs) {
       scheduleNextTick(targetFps);
