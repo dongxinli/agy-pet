@@ -2,8 +2,13 @@
   'use strict';
 
   const closeBtn = document.getElementById('btn-close');
+  const toolsBtn = document.getElementById('btn-tools');
+  const debugDrawer = document.getElementById('debug-drawer');
+  const subLineEl = document.getElementById('sub-line');
   const listEl = document.getElementById('session-list');
   const tabsEl = document.getElementById('filter-tabs');
+  const poseBtnsEl = document.getElementById('pose-btns');
+  const footSummaryEl = document.getElementById('foot-summary');
   const readAllBtn = document.getElementById('btn-read-all');
   const clearDoneBtn = document.getElementById('btn-clear-done');
   const packsBtn = document.getElementById('btn-packs');
@@ -12,9 +17,11 @@
   const cntRunning = document.getElementById('cnt-running');
   const cntDone = document.getElementById('cnt-done');
   const cntError = document.getElementById('cnt-error');
+  const errTabBtn = tabsEl.querySelector('[data-filter="error"]');
 
   let currentFilter = 'all';
   let latestData = null;
+  let lastPoseSignature = '';
 
   const STATUS_META = {
     running: '运行中',
@@ -25,6 +32,13 @@
     stale: '超时无响应',
     idle: '已就绪'
   };
+
+  function shortPackName(pack) {
+    if (!pack || !pack.name) return 'Agy 桌宠';
+    if (pack.id === 'builtin-celestial-mage') return '星穹魔法师';
+    if (pack.id === 'builtin-astral-neko') return '紫猫娘 v7';
+    return pack.name;
+  }
 
   function formatRelative(ts) {
     if (!ts) return '';
@@ -53,14 +67,56 @@
     return s.status === currentFilter;
   }
 
+  function renderPoseButtons(activePack) {
+    const actions = Array.isArray(activePack?.actionMenu) && activePack.actionMenu.length > 0
+      ? activePack.actionMenu
+      : [
+          { id: 'idle', label: '待机' },
+          { id: 'thinking', label: '施法思考' },
+          { id: 'done', label: '星火完成' }
+        ];
+    const sig = actions.map((a) => `${a.id}:${a.label}`).join('|');
+    if (sig === lastPoseSignature) return;
+    lastPoseSignature = sig;
+    poseBtnsEl.textContent = '';
+    for (const act of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini-btn';
+      btn.textContent = act.label;
+      btn.addEventListener('click', () => window.agyPanel.playAction(act.id));
+      poseBtnsEl.appendChild(btn);
+    }
+  }
+
   function render() {
     if (!latestData) return;
-    const { snapshot } = latestData;
+    const { snapshot, activePack } = latestData;
     const sessions = snapshot.sessions || [];
+    const counts = snapshot.counts || {};
+    const runningCount = (counts.running || 0) + (counts.waitingBg || 0);
+    const doneCount = sessions.filter((s) => s.status === 'done').length;
+    const errorCount = sessions.filter((s) => s.status === 'error').length;
+    const unreadTotal = (counts.unreadDone || 0) + (counts.unreadError || 0);
+    const finishedCount = sessions.filter((s) => s.status !== 'running' && s.status !== 'waiting_bg').length;
+
+    subLineEl.textContent = `${shortPackName(activePack)} · ${runningCount > 0 ? `${runningCount} 个任务进行中` : '实时监控中'}`;
     cntAll.textContent = String(sessions.length);
-    cntRunning.textContent = String(snapshot.counts.running + snapshot.counts.waitingBg);
-    cntDone.textContent = String(sessions.filter((s) => s.status === 'done').length);
-    cntError.textContent = String(sessions.filter((s) => s.status === 'error').length);
+    cntRunning.textContent = String(runningCount);
+    cntDone.textContent = String(doneCount);
+    cntError.textContent = String(errorCount);
+    if (errTabBtn) errTabBtn.classList.toggle('has-err', (counts.unreadError || 0) > 0);
+
+    readAllBtn.disabled = unreadTotal === 0;
+    clearDoneBtn.disabled = finishedCount === 0;
+    footSummaryEl.textContent =
+      unreadTotal > 0
+        ? `${unreadTotal} 条未读提醒`
+        : sessions.length > 0
+          ? `共 ${sessions.length} 条会话记录`
+          : '暂无未读提醒';
+
+    renderPoseButtons(activePack);
 
     const visible = sessions.filter(matchesFilter);
     listEl.textContent = '';
@@ -68,13 +124,17 @@
     if (visible.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty';
+      const orb = document.createElement('div');
+      orb.className = 'empty-orb';
+      orb.textContent = '✦';
       const title = document.createElement('strong');
-      title.textContent = sessions.length === 0 ? '暂无项目记录' : '当前标签下暂无记录';
+      title.textContent = sessions.length === 0 ? '暂无项目记录' : '当前分类暂无记录';
       const desc = document.createElement('span');
       desc.textContent =
         sessions.length === 0
-          ? 'Antigravity 运行、完成或中断任务时，状态会自动同步到此看板。'
-          : '点击上方其他筛选标签查看会话。';
+          ? 'Antigravity 执行、完成或中断任务时，进度会自动同步到这里。'
+          : '可切换上方标签查看其他项目会话。';
+      empty.appendChild(orb);
       empty.appendChild(title);
       empty.appendChild(desc);
       listEl.appendChild(empty);
@@ -93,7 +153,6 @@
       const name = document.createElement('div');
       name.className = 'project-name';
       name.textContent = s.simulated ? `${s.projectName}（示例）` : s.projectName;
-      name.title = s.workspacePath || s.conversationId;
 
       const badge = document.createElement('span');
       badge.className = `badge ${s.status}`;
@@ -179,9 +238,11 @@
     render();
   });
 
-  document.querySelectorAll('[data-action]').forEach((btn) => {
-    btn.addEventListener('click', () => window.agyPanel.playAction(btn.dataset.action));
+  toolsBtn.addEventListener('click', () => {
+    const open = debugDrawer.classList.toggle('hidden') === false;
+    toolsBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
   });
+
   document.querySelectorAll('[data-sim]').forEach((btn) => {
     btn.addEventListener('click', () => window.agyPanel.simulate(btn.dataset.sim));
   });

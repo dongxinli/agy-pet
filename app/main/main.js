@@ -106,6 +106,7 @@ let activePack = null;
 let store = null;
 let petWindow = null;
 let panelWindow = null;
+let menuWindow = null;
 let tray = null;
 let server = null;
 let fsWatcher = null;
@@ -139,6 +140,16 @@ let panelClosing = false;
 let panelUnfocusedWatchTimer = null;
 let panelPointerEntered = false;
 let panelPointerLeftAt = 0;
+let menuShownAt = 0;
+let lastMenuBlurHideAt = 0;
+let menuBlurTimer = null;
+let menuGotFocus = false;
+let menuClosing = false;
+let menuUnfocusedWatchTimer = null;
+let menuPointerEntered = false;
+let menuPointerLeftAt = 0;
+let menuAnchorPoint = null;
+const MENU_WIDTH = 280;
 
 function getDisplaysPayload() {
   const all = screen.getAllDisplays();
@@ -239,13 +250,47 @@ function resolveTargetPose(snapshot, now = Date.now()) {
   return snapshot.petMode || 'idle';
 }
 
+function buildPackSummary(pack) {
+  if (!pack) return { id: '', name: '', kind: 'live-rig', actionMenu: [] };
+  return {
+    id: pack.id,
+    name: pack.name,
+    kind: pack.kind,
+    actionMenu: Array.isArray(pack.actionMenu) ? pack.actionMenu : []
+  };
+}
+
+function buildPanelPayload(snapshot = store.getSnapshot()) {
+  return {
+    snapshot,
+    settings,
+    activePack: buildPackSummary(activePack),
+    packs: packs.map((p) => ({ id: p.id, name: p.name, kind: p.kind }))
+  };
+}
+
+function buildMenuPayload(snapshot = store.getSnapshot()) {
+  const now = Date.now();
+  return {
+    snapshot,
+    settings,
+    activePack: buildPackSummary(activePack),
+    packs: packs.map((p) => ({ id: p.id, name: p.name, kind: p.kind })),
+    isPetVisible: Boolean(petWindow && !petWindow.isDestroyed() && petWindow.isVisible()),
+    isPanelVisible: isPanelVisible(),
+    currentPose: resolveTargetPose(snapshot, now)
+  };
+}
+
 function pushPanelUpdate(snapshot = store.getSnapshot()) {
   if (panelWindow && !panelWindow.isDestroyed()) {
-    panelWindow.webContents.send('panel:update', {
-      snapshot,
-      settings,
-      activePack: { id: activePack.id, name: activePack.name, kind: activePack.kind }
-    });
+    panelWindow.webContents.send('panel:update', buildPanelPayload(snapshot));
+  }
+}
+
+function pushMenuUpdate(snapshot = store.getSnapshot()) {
+  if (menuWindow && !menuWindow.isDestroyed() && !menuClosing) {
+    menuWindow.webContents.send('menu:update', buildMenuPayload(snapshot));
   }
 }
 
@@ -261,6 +306,7 @@ function broadcastSnapshot() {
     });
   }
   pushPanelUpdate(snapshot);
+  pushMenuUpdate(snapshot);
 }
 
 function handleEffect(effect) {
@@ -313,10 +359,14 @@ function updateSetting(key, value) {
     if (petWindow && !petWindow.isDestroyed()) {
       petWindow.setContentBounds(currentBounds, false);
     }
+    if (isMenuVisible() && menuWindow && !menuWindow.isDestroyed()) {
+      menuWindow.moveTop();
+    }
     scheduleSavePosition(nx, ny);
   } else if (key === 'alwaysOnTop') {
     if (petWindow && !petWindow.isDestroyed()) {
-      petWindow.setAlwaysOnTop(Boolean(value), 'screen-saver');
+      const level = isPanelVisible() || isMenuVisible() ? 'floating' : 'screen-saver';
+      petWindow.setAlwaysOnTop(Boolean(value), level);
     }
   } else if (key === 'activePackId') {
     reloadPacks(true);
@@ -330,6 +380,7 @@ function updateSetting(key, value) {
   syncTrayIcon(snap);
   refreshTrayMenu(snap);
   pushPanelUpdate(snap);
+  pushMenuUpdate(snap);
 }
 
 function playManualPose(poseId, customDurationMs = 0) {
@@ -429,7 +480,12 @@ function isPanelVisible() {
   return Boolean(panelWindow && !panelWindow.isDestroyed() && !panelClosing);
 }
 
+function isMenuVisible() {
+  return Boolean(menuWindow && !menuWindow.isDestroyed() && !menuClosing);
+}
+
 function restorePetTopmost() {
+  if (isPanelVisible() || isMenuVisible()) return;
   if (petWindow && !petWindow.isDestroyed() && settings.alwaysOnTop) {
     petWindow.setAlwaysOnTop(true, 'screen-saver');
   }
@@ -510,6 +566,7 @@ function hidePanel(fromBlur = false) {
 
 function showPanel() {
   clearPanelTimers();
+  hideContextMenu(false);
   if (panelWindow && !panelWindow.isDestroyed()) {
     hidePanel(false);
   }
@@ -518,7 +575,7 @@ function showPanel() {
 
   const win = new BrowserWindow({
     width: 400,
-    height: 516,
+    height: 536,
     show: false,
     frame: false,
     transparent: true,
@@ -616,6 +673,224 @@ function togglePanel() {
   showPanel();
 }
 
+function clearMenuTimers() {
+  if (menuBlurTimer) {
+    clearTimeout(menuBlurTimer);
+    menuBlurTimer = null;
+  }
+  if (menuUnfocusedWatchTimer) {
+    clearInterval(menuUnfocusedWatchTimer);
+    menuUnfocusedWatchTimer = null;
+  }
+}
+
+function positionMenuWindow(targetHeight = 400) {
+  if (!menuWindow || menuWindow.isDestroyed()) return;
+  const width = MENU_WIDTH;
+  const height = Math.max(220, Math.min(580, Math.round(Number(targetHeight) || 400)));
+  const anchor = menuAnchorPoint || screen.getCursorScreenPoint();
+  const disp = screen.getDisplayNearestPoint({ x: Math.round(anchor.x), y: Math.round(anchor.y) });
+  const area = disp.workArea;
+
+  let x = Math.round(anchor.x - 4);
+  if (x + width > area.x + area.width - 8) {
+    x = Math.round(anchor.x - width + 10);
+  }
+  let y = Math.round(anchor.y - 6);
+  if (y + height > area.y + area.height - 8) {
+    y = Math.round(anchor.y - height + 10);
+  }
+  x = Math.max(area.x + 8, Math.min(area.x + area.width - width - 8, x));
+  y = Math.max(area.y + 8, Math.min(area.y + area.height - height - 8, y));
+  menuWindow.setBounds({ x, y, width, height }, false);
+}
+
+function startUnfocusedMenuWatchdog() {
+  if (menuUnfocusedWatchTimer) clearInterval(menuUnfocusedWatchTimer);
+  menuPointerEntered = false;
+  menuPointerLeftAt = 0;
+  menuUnfocusedWatchTimer = setInterval(() => {
+    if (!menuWindow || menuWindow.isDestroyed() || menuClosing) {
+      clearMenuTimers();
+      return;
+    }
+    if (menuGotFocus || menuWindow.isFocused()) {
+      clearInterval(menuUnfocusedWatchTimer);
+      menuUnfocusedWatchTimer = null;
+      return;
+    }
+    const b = menuWindow.getBounds();
+    const pt = screen.getCursorScreenPoint();
+    const inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+    if (inside) {
+      menuPointerEntered = true;
+      menuPointerLeftAt = 0;
+    } else if (menuPointerEntered) {
+      if (!menuPointerLeftAt) {
+        menuPointerLeftAt = Date.now();
+      } else if (Date.now() - menuPointerLeftAt >= 520) {
+        hideContextMenu(true);
+      }
+    }
+  }, 100);
+  menuUnfocusedWatchTimer.unref?.();
+}
+
+function hideContextMenu(fromBlur = false) {
+  clearMenuTimers();
+  if (fromBlur) {
+    lastMenuBlurHideAt = Date.now();
+  }
+  const win = menuWindow;
+  menuWindow = null;
+  menuAnchorPoint = null;
+  menuGotFocus = false;
+  if (!win || win.isDestroyed() || menuClosing) {
+    restorePetTopmost();
+    return;
+  }
+  menuClosing = true;
+  try {
+    win.setIgnoreMouseEvents(true);
+    win.setAlwaysOnTop(false);
+    win.setOpacity(0);
+    win.hide();
+    win.destroy();
+  } catch {
+    // ignore
+  } finally {
+    menuClosing = false;
+    restorePetTopmost();
+  }
+}
+
+function showContextMenu(anchorPoint) {
+  clearMenuTimers();
+  if (isPanelVisible()) {
+    hidePanel(false);
+  }
+  if (menuWindow && !menuWindow.isDestroyed()) {
+    hideContextMenu(false);
+  }
+  if (Date.now() - lastMenuBlurHideAt < 180) {
+    lastMenuBlurHideAt = 0;
+  }
+  menuGotFocus = false;
+  menuClosing = false;
+  menuAnchorPoint = anchorPoint || screen.getCursorScreenPoint();
+
+  const win = new BrowserWindow({
+    width: MENU_WIDTH,
+    height: 410,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-menu.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  menuWindow = win;
+  positionMenuWindow(410);
+
+  let revealed = false;
+  const reveal = (heightHint) => {
+    if (revealed || win !== menuWindow || win.isDestroyed() || menuClosing) return;
+    revealed = true;
+    if (Number.isFinite(heightHint) && heightHint > 120) {
+      positionMenuWindow(heightHint);
+    }
+    pushMenuUpdate();
+    if (petWindow && !petWindow.isDestroyed() && settings.alwaysOnTop) {
+      petWindow.setAlwaysOnTop(true, 'floating');
+    }
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.show();
+    win.moveTop();
+    win.focus();
+    win.webContents.focus();
+    menuShownAt = Date.now();
+    if (win.isFocused()) {
+      menuGotFocus = true;
+    } else {
+      startUnfocusedMenuWatchdog();
+    }
+  };
+  win._revealMenu = reveal;
+
+  setTimeout(() => reveal(), 220).unref?.();
+  win.on('focus', () => {
+    if (win === menuWindow) menuGotFocus = true;
+  });
+  win.on('blur', () => {
+    if (win !== menuWindow || menuClosing) return;
+    if (menuBlurTimer) clearTimeout(menuBlurTimer);
+    menuBlurTimer = setTimeout(() => {
+      menuBlurTimer = null;
+      if (win !== menuWindow || win.isDestroyed() || menuClosing) return;
+      if (Date.now() - menuShownAt < 180) return;
+      if (!win.isFocused()) {
+        hideContextMenu(true);
+      }
+    }, 60);
+  });
+  win.on('close', (evt) => {
+    if (!menuClosing) {
+      evt.preventDefault();
+      hideContextMenu(false);
+    }
+  });
+  win.on('closed', () => {
+    if (win === menuWindow) {
+      clearMenuTimers();
+      menuWindow = null;
+      menuAnchorPoint = null;
+      menuGotFocus = false;
+      restorePetTopmost();
+    }
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'menu.html'));
+}
+
+function togglePetVisibility() {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  if (petWindow.isVisible()) {
+    petWindow.hide();
+  } else {
+    try {
+      if (fs.existsSync(PAUSED_FILE)) fs.unlinkSync(PAUSED_FILE);
+    } catch {
+      // ignore
+    }
+    petWindow.showInactive();
+    keepOffTaskbar(petWindow);
+  }
+  refreshTrayMenu();
+  pushMenuUpdate();
+}
+
+function pauseAndQuitPet() {
+  try {
+    ensureDataDirs();
+    writeSessionPause(DATA_DIR);
+  } catch {
+    // ignore
+  }
+  isQuitting = true;
+  app.quit();
+}
+
 function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
   const actionItems = (activePack.actionMenu || []).map((act) => ({
     label: act.label,
@@ -630,15 +905,25 @@ function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
   }));
 
   const unreadTotal = snapshot.counts.unreadDone + snapshot.counts.unreadError;
+  const shortStatus =
+    snapshot.counts.unreadError > 0
+      ? `${snapshot.counts.unreadError} 项异常`
+      : snapshot.counts.running > 0
+        ? `${snapshot.counts.running} 项运行中`
+        : snapshot.counts.waitingBg > 0
+          ? `${snapshot.counts.waitingBg} 项后台中`
+          : snapshot.counts.unreadDone > 0
+            ? `${snapshot.counts.unreadDone} 项已完成`
+            : '空闲';
 
   return [
-    { label: `✦ Agy 桌宠 · ${snapshot.statusText}`, enabled: false },
+    { label: `✦ Agy 桌宠 · ${shortStatus}`, enabled: false },
     { type: 'separator' },
     {
       label: isPanelVisible()
         ? '收起项目看板'
         : unreadTotal > 0
-          ? `打开项目看板（${unreadTotal} 条未读）`
+          ? `项目看板（${unreadTotal} 条未读）`
           : '打开项目看板',
       click: () => (isPanelVisible() ? hidePanel(false) : showPanel())
     },
@@ -651,17 +936,96 @@ function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
       }
     },
     {
-      label: '点播姿态动作',
+      label: '姿态动作',
       submenu: actionItems
+    },
+    { type: 'separator' },
+    {
+      label: '宠物尺寸',
+      submenu: [0.75, 0.9, 1.0, 1.2, 1.4].map((s) => ({
+        label: `${Math.round(s * 100)}%`,
+        type: 'radio',
+        checked: Math.abs(settings.scale - s) < 0.02,
+        click: () => updateSetting('scale', s)
+      }))
+    },
+    {
+      label: '外观与物理',
+      submenu: [
+        {
+          label: '窗口始终置顶',
+          type: 'checkbox',
+          checked: settings.alwaysOnTop,
+          click: (item) => updateSetting('alwaysOnTop', item.checked)
+        },
+        {
+          label: '太空零重力抛飞',
+          type: 'checkbox',
+          checked: settings.zeroGravity,
+          click: (item) => updateSetting('zeroGravity', item.checked)
+        },
+        {
+          label: '弹簧跟手惯性',
+          type: 'checkbox',
+          checked: settings.dragSpring,
+          click: (item) => updateSetting('dragSpring', item.checked)
+        },
+        {
+          label: '快甩抛飞与弹弓',
+          type: 'checkbox',
+          checked: settings.throwEnabled,
+          click: (item) => updateSetting('throwEnabled', item.checked)
+        },
+        {
+          label: '空闲柔和飘移',
+          type: 'checkbox',
+          checked: settings.wanderEnabled,
+          click: (item) => updateSetting('wanderEnabled', item.checked)
+        },
+        { type: 'separator' },
+        {
+          label: '提示音效',
+          type: 'checkbox',
+          checked: settings.soundEnabled,
+          click: (item) => updateSetting('soundEnabled', item.checked)
+        },
+        {
+          label: '系统通知',
+          type: 'checkbox',
+          checked: settings.notificationsEnabled,
+          click: (item) => updateSetting('notificationsEnabled', item.checked)
+        },
+        {
+          label: '免打扰模式',
+          type: 'checkbox',
+          checked: settings.dnd,
+          click: (item) => updateSetting('dnd', item.checked)
+        },
+        {
+          label: '随 Antigravity 自动打开',
+          type: 'checkbox',
+          checked: settings.autoLaunchOnStartup !== false,
+          click: (item) => updateSetting('autoLaunchOnStartup', item.checked)
+        }
+      ]
+    },
+    {
+      label: '角色与素材包',
+      submenu: [
+        ...packItems,
+        { type: 'separator' },
+        { label: '打开 WebM 素材目录', click: () => shell.openPath(USER_PACKS_DIR) },
+        { label: '重新扫描素材包', click: () => reloadPacks(true) }
+      ]
     },
     {
       label: '模拟状态测试',
       submenu: [
-        { label: '思考中（PreInvocation）', click: () => runSimulation('thinking') },
-        { label: '写代码中（PostToolUse）', click: () => runSimulation('working') },
-        { label: '后台任务运行中（fullyIdle=false）', click: () => runSimulation('bg') },
-        { label: '项目已完成（Stop）', click: () => runSimulation('done') },
-        { label: '项目报错（ERROR）', click: () => runSimulation('error') },
+        { label: '思考中', click: () => runSimulation('thinking') },
+        { label: '写代码中', click: () => runSimulation('working') },
+        { label: '后台运行中', click: () => runSimulation('bg') },
+        { label: '任务已完成', click: () => runSimulation('done') },
+        { label: '任务报错', click: () => runSimulation('error') },
         { type: 'separator' },
         {
           label: '清空已结束记录',
@@ -673,121 +1037,14 @@ function buildContextMenuTemplate(snapshot = store.getSnapshot()) {
       ]
     },
     { type: 'separator' },
-    {
-      label: '物理与悬浮手感',
-      submenu: [
-        {
-          label: 'Q 弹弹簧跟手（关掉为零延迟紧贴跟手）',
-          type: 'checkbox',
-          checked: settings.dragSpring,
-          click: (item) => updateSetting('dragSpring', item.checked)
-        },
-        {
-          label: '快甩抛飞与双击拉弹弓',
-          type: 'checkbox',
-          checked: settings.throwEnabled,
-          click: (item) => updateSetting('throwEnabled', item.checked)
-        },
-        {
-          label: '太空零重力抛飞（甩出后失重漂浮停驻半空）',
-          type: 'checkbox',
-          checked: settings.zeroGravity,
-          click: (item) => updateSetting('zeroGravity', item.checked)
-        },
-        {
-          label: '在当前悬浮高度柔和飘移',
-          type: 'checkbox',
-          checked: settings.wanderEnabled,
-          click: (item) => updateSetting('wanderEnabled', item.checked)
-        }
-      ]
-    },
-    {
-      label: '外观与通知',
-      submenu: [
-        {
-          label: '宠物尺寸',
-          submenu: [0.75, 0.9, 1.0, 1.2, 1.4].map((s) => ({
-            label: `${Math.round(s * 100)}%`,
-            type: 'radio',
-            checked: Math.abs(settings.scale - s) < 0.02,
-            click: () => updateSetting('scale', s)
-          }))
-        },
-        {
-          label: '窗口始终置顶',
-          type: 'checkbox',
-          checked: settings.alwaysOnTop,
-          click: (item) => updateSetting('alwaysOnTop', item.checked)
-        },
-        {
-          label: '开启 Antigravity 时自动打开',
-          type: 'checkbox',
-          checked: settings.autoLaunchOnStartup !== false,
-          click: (item) => updateSetting('autoLaunchOnStartup', item.checked)
-        },
-        { type: 'separator' },
-        {
-          label: 'Windows 系统通知',
-          type: 'checkbox',
-          checked: settings.notificationsEnabled,
-          click: (item) => updateSetting('notificationsEnabled', item.checked)
-        },
-        {
-          label: '提示音效',
-          type: 'checkbox',
-          checked: settings.soundEnabled,
-          click: (item) => updateSetting('soundEnabled', item.checked)
-        },
-        {
-          label: '免打扰（静默非错误提醒）',
-          type: 'checkbox',
-          checked: settings.dnd,
-          click: (item) => updateSetting('dnd', item.checked)
-        }
-      ]
-    },
-    {
-      label: '素材包（支持透明 WebM）',
-      submenu: [
-        ...packItems,
-        { type: 'separator' },
-        { label: '打开用户 WebM 素材目录', click: () => shell.openPath(USER_PACKS_DIR) },
-        { label: '重新扫描素材包', click: () => reloadPacks(true) }
-      ]
-    },
-    { type: 'separator' },
     { label: '归位到右下角', click: () => resetPetPosition() },
     {
-      label: petWindow && !petWindow.isDestroyed() && petWindow.isVisible() ? '隐藏桌宠（保留托盘）' : '显示桌宠',
-      click: () => {
-        if (!petWindow || petWindow.isDestroyed()) return;
-        if (petWindow.isVisible()) {
-          petWindow.hide();
-        } else {
-          try {
-            if (fs.existsSync(PAUSED_FILE)) fs.unlinkSync(PAUSED_FILE);
-          } catch {
-            // ignore
-          }
-          petWindow.showInactive();
-          keepOffTaskbar(petWindow);
-        }
-        refreshTrayMenu();
-      }
+      label: petWindow && !petWindow.isDestroyed() && petWindow.isVisible() ? '隐藏到托盘' : '显示桌宠',
+      click: () => togglePetVisibility()
     },
     {
-      label: '暂停并退出桌宠',
-      click: () => {
-        try {
-          ensureDataDirs();
-          writeSessionPause(DATA_DIR);
-        } catch {
-          // ignore
-        }
-        isQuitting = true;
-        app.quit();
-      }
+      label: '退出桌宠',
+      click: () => pauseAndQuitPet()
     }
   ];
 }
@@ -952,6 +1209,7 @@ function handleControlCommand(body = {}) {
   }
   if (action === 'hide') {
     hidePanel(false);
+    hideContextMenu(false);
     if (petWindow && !petWindow.isDestroyed()) petWindow.hide();
     return { ok: true, visible: false };
   }
@@ -1152,8 +1410,9 @@ function registerIpc() {
     inputBusy = Boolean(busy);
     if (inputBusy) {
       setWindowIgnore(false);
-      // Fallback dismiss even when Windows foreground lock prevented panelWindow from acquiring focus
+      // Fallback dismiss even when Windows foreground lock prevented popup from acquiring focus
       if (isPanelVisible()) hidePanel(true);
+      if (isMenuVisible()) hideContextMenu(true);
     }
   });
 
@@ -1181,14 +1440,88 @@ function registerIpc() {
 
   ipcMain.on('pet:context-menu', () => {
     if (!petWindow || petWindow.isDestroyed()) return;
-    Menu.buildFromTemplate(buildContextMenuTemplate()).popup({ window: petWindow });
+    showContextMenu(screen.getCursorScreenPoint());
   });
 
-  ipcMain.handle('panel:get-initial', () => ({
-    snapshot: store.getSnapshot(),
-    settings,
-    activePack: { id: activePack.id, name: activePack.name, kind: activePack.kind }
-  }));
+  ipcMain.handle('menu:get-initial', () => buildMenuPayload());
+
+  ipcMain.on('menu:close', () => {
+    hideContextMenu(false);
+  });
+
+  ipcMain.on('menu:resize', (_evt, height) => {
+    if (!menuWindow || menuWindow.isDestroyed() || menuClosing) return;
+    const h = Number(height);
+    if (!Number.isFinite(h) || h < 120) return;
+    if (typeof menuWindow._revealMenu === 'function' && !menuWindow.isVisible()) {
+      menuWindow._revealMenu(h);
+    } else {
+      positionMenuWindow(h);
+    }
+  });
+
+  const MENU_SETTING_KEYS = new Set([
+    'scale',
+    'alwaysOnTop',
+    'zeroGravity',
+    'soundEnabled',
+    'dnd',
+    'dragSpring',
+    'throwEnabled',
+    'wanderEnabled',
+    'notificationsEnabled',
+    'autoLaunchOnStartup'
+  ]);
+
+  ipcMain.on('menu:action', (_evt, payload = {}) => {
+    const type = String(payload?.type || '');
+    if (type === 'toggle-panel') {
+      hideContextMenu(false);
+      togglePanel();
+    } else if (type === 'mark-all-read') {
+      store.markAllRead();
+      broadcastSnapshot();
+    } else if (type === 'play-pose') {
+      playManualPose(String(payload.poseId || 'idle'));
+    } else if (type === 'set-setting') {
+      const key = String(payload.key || '');
+      if (!MENU_SETTING_KEYS.has(key)) return;
+      if (key === 'scale') {
+        const s = Math.max(0.7, Math.min(1.6, Number(payload.value) || 1.0));
+        updateSetting('scale', s);
+      } else {
+        updateSetting(key, Boolean(payload.value));
+      }
+    } else if (type === 'select-pack') {
+      const id = String(payload.packId || '');
+      if (packs.some((p) => p.id === id)) {
+        updateSetting('activePackId', id);
+      }
+    } else if (type === 'open-packs-dir') {
+      hideContextMenu(false);
+      shell.openPath(USER_PACKS_DIR);
+    } else if (type === 'reload-packs') {
+      reloadPacks(true);
+      pushPanelUpdate();
+      pushMenuUpdate();
+    } else if (type === 'simulate') {
+      runSimulation(String(payload.kind || 'done'));
+    } else if (type === 'clear-finished') {
+      store.clearFinished();
+      broadcastSnapshot();
+    } else if (type === 'reset-position') {
+      hideContextMenu(false);
+      resetPetPosition();
+    } else if (type === 'toggle-pet-visibility') {
+      hideContextMenu(false);
+      togglePetVisibility();
+    } else if (type === 'quit-pet') {
+      hideContextMenu(false);
+      pauseAndQuitPet();
+    }
+  });
+
+  ipcMain.handle('panel:get-initial', () => buildPanelPayload());
 
   ipcMain.on('panel:close', () => {
     hidePanel(false);
@@ -1219,6 +1552,7 @@ function registerIpc() {
 
 function cleanup() {
   clearPanelTimers();
+  clearMenuTimers();
   clearManualPose();
   if (pointerWatchTimer) clearTimeout(pointerWatchTimer);
   if (pollTimer) clearInterval(pollTimer);

@@ -622,7 +622,7 @@
     }
     statusPillEl.className = `status-pill kind-${kind}`;
     pillTextEl.textContent = parts.join(' · ');
-    statusPillEl.title = `${snapshot.statusText}（点击查看看板）`;
+    statusPillEl.setAttribute('aria-label', `${snapshot.statusText}（点击查看看板）`);
   }
 
   function maybeStartIdleAct(now) {

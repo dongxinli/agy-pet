@@ -10,49 +10,63 @@
   <div class="shell">
     <header class="header">
       <div class="brand">
-        <span class="brand-star">✦</span>
-        <div>
-          <h1>Agy 星穹项目看板</h1>
-          <div class="sub-line">Antigravity 原生插件已托管运行</div>
+        <span class="brand-star" aria-hidden="true">
+          <svg viewBox="0 0 20 20" fill="none">
+            <path d="M10 2.2l1.85 5.35 5.35 1.85-5.35 1.85L10 16.6l-1.85-5.35L2.8 9.4l5.35-1.85L10 2.2z" fill="currentColor" />
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <h1>Agy 星穹看板</h1>
+          <div id="sub-line" class="sub-line">星穹魔法师 · 实时监控中</div>
         </div>
       </div>
-      <button id="btn-close" class="icon-btn" type="button" title="收起看板">✕</button>
+      <div class="header-actions">
+        <button id="btn-tools" class="icon-btn" type="button" aria-pressed="false" aria-label="展开调试工具">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 4.5h10M3 8h10M3 11.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor" />
+            <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
+            <circle cx="6.5" cy="11.5" r="1.4" fill="currentColor" />
+          </svg>
+        </button>
+        <button id="btn-close" class="icon-btn" type="button" aria-label="收起看板">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <nav class="tabs" id="filter-tabs">
-      <button class="tab active" data-filter="all" type="button">全部 <span id="cnt-all">0</span></button>
-      <button class="tab" data-filter="running" type="button">进行中 <span id="cnt-running">0</span></button>
-      <button class="tab" data-filter="done" type="button">已完成 <span id="cnt-done">0</span></button>
-      <button class="tab" data-filter="error" type="button">报错 <span id="cnt-error">0</span></button>
+      <button class="tab active" data-filter="all" type="button">全部 <span class="tab-cnt" id="cnt-all">0</span></button>
+      <button class="tab" data-filter="running" type="button">进行中 <span class="tab-cnt" id="cnt-running">0</span></button>
+      <button class="tab" data-filter="done" type="button">已完成 <span class="tab-cnt" id="cnt-done">0</span></button>
+      <button class="tab" data-filter="error" type="button">报错 <span class="tab-cnt" id="cnt-error">0</span></button>
     </nav>
 
     <main id="session-list" class="session-list"></main>
 
-    <section class="toolbar">
-      <div class="row">
-        <span class="row-label">姿态</span>
-        <div class="row-btns">
-          <button class="mini-btn" data-action="idle" type="button">乖巧</button>
-          <button class="mini-btn" data-action="spin" type="button">转圈圈</button>
-          <button class="mini-btn" data-action="thinking" type="button">思考</button>
-          <button class="mini-btn" data-action="done" type="button">欢呼</button>
-          <button class="mini-btn" data-action="sleep" type="button">打盹</button>
-        </div>
+    <section class="pose-bar">
+      <span class="bar-label">姿态</span>
+      <div id="pose-btns" class="pose-btns"></div>
+    </section>
+
+    <section id="debug-drawer" class="debug-drawer hidden">
+      <div class="drawer-head">
+        <span class="bar-label">模拟状态</span>
+        <button id="btn-packs" class="link-btn" type="button">打开 WebM 素材目录</button>
       </div>
-      <div class="row">
-        <span class="row-label">测试</span>
-        <div class="row-btns">
-          <button class="mini-btn" data-sim="thinking" type="button">思考中</button>
-          <button class="mini-btn" data-sim="working" type="button">写代码</button>
-          <button class="mini-btn" data-sim="bg" type="button">后台中</button>
-          <button class="mini-btn" data-sim="done" type="button">已完成</button>
-          <button class="mini-btn" data-sim="error" type="button">报错</button>
-        </div>
+      <div class="sim-grid">
+        <button class="mini-btn" data-sim="thinking" type="button">思考中</button>
+        <button class="mini-btn" data-sim="working" type="button">写代码</button>
+        <button class="mini-btn" data-sim="bg" type="button">后台中</button>
+        <button class="mini-btn" data-sim="done" type="button">已完成</button>
+        <button class="mini-btn err" data-sim="error" type="button">报错</button>
       </div>
     </section>
 
     <footer class="footer">
-      <button id="btn-packs" class="link-btn" type="button">WebM 素材包目录</button>
+      <span id="foot-summary" class="foot-summary">暂无未读提醒</span>
       <div class="footer-right">
         <button id="btn-read-all" class="chip-btn" type="button">全部已读</button>
         <button id="btn-clear-done" class="chip-btn" type="button">清已结束</button>
